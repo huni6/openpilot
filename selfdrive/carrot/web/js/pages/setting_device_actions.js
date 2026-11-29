@@ -2,8 +2,8 @@
 
 function bindDeviceTabEvents(container) {
   if (container.querySelector("#remoteSupportPanel")) bindRemoteSupportPanel(container);
-  if (container.querySelector("#jetsonPanel")) bindJetsonPanel(container);
   if (container.querySelector("#egpuPanel")) bindEgpuPanel(container);
+  if (container.querySelector("#jetsonPanel")) bindJetsonPanel(container);
   bindDeviceDisabledControls(container);
   bindDeviceToggleRows(container);
   bindDevicePersonality(container);
@@ -44,7 +44,7 @@ function bindDeviceTabEvents(container) {
 }
 
 function bindDeviceToggleRows(container) {
-  container.querySelectorAll(".device-toggle__input").forEach((input) => {
+  container.querySelectorAll(".device-toggle .c-switch__input").forEach((input) => {
     input.addEventListener("change", async (event) => {
       const toggle = event.target.closest(".device-toggle");
       const param = toggle?.dataset.param;
@@ -71,7 +71,7 @@ function bindDeviceToggleRows(container) {
         if (event.target.checked && (param === "JoystickDebugMode" || param === "LongitudinalManeuverMode")) {
           const otherParam = param === "JoystickDebugMode" ? "LongitudinalManeuverMode" : "JoystickDebugMode";
           await setParam(otherParam, 0);
-          const otherToggle = container.querySelector(`.device-toggle[data-param="${otherParam}"] .device-toggle__input`);
+          const otherToggle = container.querySelector(`.device-toggle[data-param="${otherParam}"] .c-switch__input`);
           if (otherToggle) otherToggle.checked = false;
         }
       } catch (err) {
@@ -85,7 +85,8 @@ function bindDeviceToggleRows(container) {
 function bindDevicePersonality(container) {
   const btnPersonality = container.querySelector("#btnDevicePersonality");
   if (!btnPersonality) return;
-  btnPersonality.addEventListener("click", async () => {
+
+  async function cyclePersonality() {
     let current = 1;
     try {
       const values = await bulkGet(["LongitudinalPersonality"]);
@@ -100,7 +101,17 @@ function bindDevicePersonality(container) {
     } catch (err) {
       showAppToast(err.message || getUIText("failed", "Failed"), { tone: "error" });
     }
-  });
+  }
+
+  // Same commit contract as the CarrotPilot tab: this button cycles the
+  // driving personality on a single tap, so a scroll that starts on it must
+  // not change anything.
+  const gesture = window.CarrotUI?.numericStepper?.createGesture;
+  if (!gesture) {
+    console.error("[DeviceTab] commit gesture component is unavailable");
+    return;
+  }
+  gesture(btnPersonality, { onCommit: () => { cyclePersonality(); } });
 }
 
 function bindDeviceLanguage(container) {
@@ -139,7 +150,17 @@ function bindDeviceAction(container, id, endpoint, confirmMessage = "") {
   const button = container.querySelector(`#${id}`);
   if (!button) return;
   button.addEventListener("click", async () => {
-    if (confirmMessage && !confirm(confirmMessage)) return;
+    // The app dialog everywhere else uses. Reboot and power off were the only
+    // actions still on the browser's own confirm(), which cannot be themed or
+    // translated — the most consequential buttons had the most foreign prompt.
+    if (confirmMessage) {
+      const confirmed = await appConfirm(confirmMessage, {
+        title: getUIText("confirm_title", "Confirm"),
+        confirmLabel: getUIText("ok", "OK"),
+        cancelLabel: getUIText("cancel", "Cancel"),
+      });
+      if (!confirmed) return;
+    }
     try {
       await postJson(endpoint, {});
       showAppToast(getUIText("action_triggered", "Action triggered"), { tone: "info" });
@@ -179,9 +200,15 @@ async function openCalibrationStatusModal() {
 }
 
 async function handleSshKeysButton(button) {
-  const action = button.dataset.sshAction || "change";
-  if (action === "manage") {
-    await openSshKeysManageDialog();
+  const action = button.dataset.sshAction || "";
+  if (action === "edit") {
+    const status = getSshDialogStatus();
+    await openSettingFormDialog({
+      title: getUIText("ssh_github_username", "GitHub username"),
+      defaultValue: String(status.username || ""),
+      placeholder: getUIText("ssh_github_username_prompt", "Enter your GitHub username"),
+      onSave: saveSshUsername,
+    });
     return;
   }
 
@@ -196,23 +223,26 @@ async function handleSshKeysButton(button) {
       confirmLabel: getUIText("remove_upper", "REMOVE"),
     });
     if (!ok) return;
-    await runSshKeyAction(button, { action: "remove" }, getUIText("ssh_keys_removed", "SSH keys removed"));
+    const removed = await runSshKeyAction(button, { action: "remove" }, getUIText("ssh_keys_removed", "SSH keys removed"));
+    if (removed) {
+      await renderDeviceItems(CURRENT_DEVICE_GROUP, false, { silentRefresh: true });
+    }
     return;
   }
 
-  if (action === "refresh") {
-    await runSshKeyAction(button, { action: "refresh" }, getUIText("ssh_keys_refreshed", "SSH keys refreshed"));
-    return;
+}
+
+async function saveSshUsername(rawValue) {
+  const username = String(rawValue || "").trim();
+  if (!username) throw new Error(getUIText("ssh_github_username_prompt", "Enter your GitHub username"));
+  try {
+    await postJson("/api/ssh_keys", { action: "add", username });
+    await loadDeviceSshStatus(false);
+    await renderDeviceItems(CURRENT_DEVICE_GROUP, false, { silentRefresh: true });
+    showAppToast(getUIText("ssh_keys_added", "SSH keys added"), { tone: "info" });
+  } catch (err) {
+    throw new Error(err?.message || getUIText("failed", "Failed"));
   }
-
-  const username = await appPrompt(getUIText("ssh_github_username_prompt", "Enter your GitHub username"), {
-    title: getUIText("ssh_keys", "SSH Keys"),
-    confirmLabel: getUIText(button.dataset.hasKeys === "1" ? "change" : "add_upper", button.dataset.hasKeys === "1" ? "Change" : "ADD"),
-  });
-  const trimmed = String(username || "").trim();
-  if (!trimmed) return;
-
-  await runSshKeyAction(button, { action: "add", username: trimmed }, getUIText("ssh_keys_added", "SSH keys added"));
 }
 
 function getSshDialogStatus() {
@@ -223,22 +253,6 @@ function getSshDialogStatus() {
     fingerprints: [],
     updated_at: "",
   };
-}
-
-function renderSshKeysManageDialogHtml(status = getSshDialogStatus()) {
-  const username = String(status.username || "");
-  const hasKeys = Boolean(status.has_keys);
-  return `
-    <div class="device-ssh-dialog">
-      <label class="device-ssh-dialog__field">
-        <span>${escapeHtml(getUIText("ssh_github_username", "GitHub username"))}</span>
-        <input id="sshGithubUsernameInput" class="app-dialog__input device-ssh-dialog__input" value="${escapeHtml(username)}" autocomplete="off" spellcheck="false">
-      </label>
-      <div class="device-ssh-dialog__actions">
-        <button type="button" class="smallBtn btn--filled" data-ssh-dialog-action="apply">${escapeHtml(getUIText("apply", "Apply"))}</button>
-        <button type="button" class="smallBtn btn--danger" data-ssh-dialog-action="remove" ${hasKeys ? "" : "disabled"}>${escapeHtml(getUIText("remove_upper", "REMOVE"))}</button>
-      </div>
-    </div>`;
 }
 
 function renderSshKeyListDialogHtml(status = getSshDialogStatus()) {
@@ -259,69 +273,6 @@ function renderSshKeyListDialogHtml(status = getSshDialogStatus()) {
         }).join("")}
       </div>
     </div>`;
-}
-
-async function refreshSshDialogContent() {
-  await loadDeviceSshStatus(false);
-  await renderDeviceItems("Developer", false, { silentRefresh: true });
-  if (typeof appDialogBody !== "undefined" && appDialogBody && appDialog?.classList.contains("app-dialog--device-ssh")) {
-    appDialogBody.innerHTML = renderSshKeysManageDialogHtml();
-    bindSshKeysDialogEvents();
-  }
-}
-
-async function runSshDialogAction(button, payload, successMessage) {
-  const originalText = button.textContent;
-  button.disabled = true;
-  button.textContent = getUIText("loading", "Loading...");
-  try {
-    await postJson("/api/ssh_keys", payload);
-    showAppToast(successMessage, { tone: "info" });
-    await refreshSshDialogContent();
-  } catch (err) {
-    button.disabled = false;
-    button.textContent = originalText;
-    await appAlert(err.message || getUIText("failed", "Failed"), {
-      title: getUIText("ssh_keys", "SSH Keys"),
-    });
-  }
-}
-
-function bindSshKeysDialogEvents() {
-  const host = appDialogBody?.querySelector?.(".device-ssh-dialog");
-  if (!host) return;
-  host.querySelectorAll("[data-ssh-dialog-action]").forEach((button) => {
-    button.addEventListener("click", async () => {
-      const action = button.dataset.sshDialogAction;
-      if (action === "apply") {
-        const username = String(host.querySelector("#sshGithubUsernameInput")?.value || "").trim();
-        if (!username) return;
-        await runSshDialogAction(button, { action: "add", username }, getUIText("ssh_keys_added", "SSH keys added"));
-      } else if (action === "remove") {
-        await runSshDialogAction(button, { action: "remove" }, getUIText("ssh_keys_removed", "SSH keys removed"));
-      }
-    });
-  });
-}
-
-async function openSshKeysManageDialog() {
-  await loadDeviceSshStatus(false).catch(() => {});
-  const dialogPromise = appAlert("", {
-    title: getUIText("ssh_keys_manage", "Manage SSH keys"),
-    html: true,
-    messageHtml: renderSshKeysManageDialogHtml(),
-    confirmLabel: getUIText("close", "Close"),
-  });
-  if (typeof appDialog !== "undefined" && appDialog) {
-    appDialog.classList.add("app-dialog--device-ssh");
-  }
-  window.setTimeout(bindSshKeysDialogEvents, 0);
-  dialogPromise.finally(() => {
-    if (typeof appDialog !== "undefined" && appDialog) {
-      appDialog.classList.remove("app-dialog--device-ssh");
-    }
-  });
-  return dialogPromise;
 }
 
 async function openSshKeyListDialog() {
@@ -349,8 +300,9 @@ async function runSshKeyAction(button, payload, successMessage) {
   button.textContent = getUIText("loading", "Loading...");
   try {
     await postJson("/api/ssh_keys", payload);
+    await loadDeviceSshStatus(false);
     showAppToast(successMessage, { tone: "info" });
-    await renderDeviceItems("Developer", false);
+    return true;
   } catch (err) {
     button.disabled = false;
     button.textContent = originalText;
@@ -358,6 +310,7 @@ async function runSshKeyAction(button, payload, successMessage) {
     await appAlert(err.message || getUIText("failed", "Failed"), {
       title: getUIText("ssh_keys", "SSH Keys"),
     });
+    return false;
   }
 }
 
@@ -366,7 +319,7 @@ function openDeviceInfoModal(title, html) {
   overlay.className = "training-guide-modal device-info-modal";
   overlay.innerHTML = `
     <div class="training-guide-modal__surface device-info-modal__surface" role="dialog" aria-modal="true" aria-label="${escapeHtml(title)}">
-      <button type="button" class="training-guide-modal__close" data-device-info-close aria-label="${escapeHtml(getUIText("close", "Close"))}">×</button>
+      <button type="button" class="training-guide-modal__close c-close" data-device-info-close aria-label="${escapeHtml(getUIText("close", "Close"))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
       <div class="device-info-modal__header">${escapeHtml(title)}</div>
       <div class="device-info-modal__body"></div>
     </div>`;
@@ -391,7 +344,7 @@ function openTrainingGuide() {
   overlay.className = "training-guide-modal";
   overlay.innerHTML = `
     <div class="training-guide-modal__surface" role="dialog" aria-modal="true" aria-label="${escapeHtml(getUIText("review_training_guide", "Review Training Guide"))}">
-      <button type="button" class="training-guide-modal__close" data-training-close aria-label="${escapeHtml(getUIText("close", "Close"))}">×</button>
+      <button type="button" class="training-guide-modal__close c-close" data-training-close aria-label="${escapeHtml(getUIText("close", "Close"))}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg></button>
       <img class="training-guide-modal__image" alt="" />
       <div class="training-guide-modal__bar">
         <button type="button" class="smallBtn" data-training-prev>${escapeHtml(getUIText("back", "Back"))}</button>

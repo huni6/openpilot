@@ -133,6 +133,15 @@ def get_status() -> dict[str, Any]:
   runner_pid = int(state.get("runner_pid") or 0)
   status = str(state.get("status") or "stopped")
   runner_alive = _pid_alive(runner_pid, RUNNER_MODULE)
+  try:
+    params = _params()
+    device = {
+      "carrot_vision_enabled": int(params.get_int("CarrotVisionEnabled")),
+      "is_offroad": bool(params.get_bool("IsOffroad")),
+      "is_onroad": bool(params.get_bool("IsOnroad")),
+    }
+  except Exception:
+    device = {"carrot_vision_enabled": None, "is_offroad": None, "is_onroad": None}
   return {
     **state,
     "status": status if runner_alive or status == "error" else "stopped",
@@ -142,6 +151,7 @@ def get_status() -> dict[str, Any]:
     "vipc_streams": _vipc_streams(),
     "webrtcd_port_open": _port_open(5001),
     "log_path": str(LOG_PATH),
+    "device": device,
   }
 
 
@@ -238,7 +248,7 @@ def start_test() -> int:
       print("[vision_test] runner exited during startup", file=sys.stderr)
       return 1
 
-  print("[vision_test] startup is still in progress; run :vision_test status", file=sys.stderr)
+  print("[vision_test] startup is still in progress; run 'carrot vision status'", file=sys.stderr)
   return 1
 
 
@@ -382,7 +392,7 @@ def _run_test() -> int:
 
 
 def run_command(args: list[str]) -> int:
-  parser = argparse.ArgumentParser(prog=":vision_test", add_help=False)
+  parser = argparse.ArgumentParser(prog="carrot vision", add_help=False)
   parser.add_argument("action", nargs="?", default="start", choices=("start", "status", "logs", "stop"))
   parser.add_argument("--lines", type=int, default=80)
   try:

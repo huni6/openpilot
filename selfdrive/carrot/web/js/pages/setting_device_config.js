@@ -9,8 +9,8 @@ const DEVICE_GROUPS = [
   { id: "Toggles", labelKey: "device_group_toggles", defaultLabel: "Toggles" },
   { id: "Software", labelKey: "device_group_software", defaultLabel: "Software" },
   { id: "RemoteSupport", labelKey: "device_group_remote_support", defaultLabel: "원격지원" },
-  { id: "Jetson", labelKey: "device_group_jetson", defaultLabel: "Jetson" },
   { id: "Egpu", labelKey: "device_group_egpu", defaultLabel: "eGPU 모델" },
+  { id: "Jetson", labelKey: "device_group_jetson", defaultLabel: "Jetson" },
   { id: "Developer", labelKey: "device_group_developer", defaultLabel: "Developer" },
 ];
 
@@ -36,10 +36,10 @@ const DEVICE_SOFTWARE_PARAMS = [
 ];
 
 const DEVICE_LANGUAGES = window.CarrotDeviceLanguageOptions || [
-  { code: "main_en", name: "English" },
-  { code: "main_ko", name: "한국어" },
-  { code: "main_zh-CHS", name: "简体中文" },
-  { code: "main_zh-CHT", name: "繁體中文" },
+  { code: "en", name: "English" },
+  { code: "ko", name: "한국어" },
+  { code: "zh-CHS", name: "简体中文" },
+  { code: "zh-CHT", name: "繁體中文" },
 ];
 
 const DEVICE_TOGGLES = [

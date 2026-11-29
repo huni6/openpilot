@@ -1,0 +1,1101 @@
+/* Tools in the 2026-11-27 design (the mockup the user approved). A title, then cards: the driving model, the last
+   drive's evaluation, then sections of plain rows (update, device), tiles (shortcuts), a button grid (settings
+   backup) and, last and apart, the actions that can't be undone in red. One accent, used only for new commits and
+   values that need attention. Loaded last, so these rules win over the older card and button styles. */
+
+#pageTools {
+  --tl-card: var(--md-surface-cont);
+  --tl-fill: var(--c-fill);
+  --tl-fill-press: var(--c-fill-press);
+  --tl-line: var(--c-line);
+  --tl-ink: var(--md-on-surface);
+  --tl-ink2: var(--md-on-surface-var);
+  --tl-ink3: var(--c-ink3);
+  --tl-accent: var(--md-primary);
+  --tl-danger: var(--c-danger);
+  --tl-shadow: var(--c-card-shadow);
+  --tl-radius: var(--c-radius-card);
+  --tools-console-bg: var(--md-surface);
+  --tools-console-surface: var(--md-surface-cont);
+  --tools-console-current: var(--md-on-surface);
+  --tools-console-history: var(--md-on-surface-var);
+  --tools-console-divider: var(--c-line);
+  word-break: keep-all;
+}
+
+/* ── Title and status line ── */
+#pageTools .tools-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 14px 0 20px;
+}
+
+#pageTools .tools-head__title {
+  margin: 0;
+  color: var(--tl-ink);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+#pageTools .tools-head #toolsMeta {
+  display: flex;
+  align-items: baseline;
+  gap: 0;
+  min-height: 20px;
+  height: auto;
+  max-height: none;
+  margin: 0;
+  color: var(--tl-ink2);
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+#pageTools .tools-head #toolsMeta .tools-meta__info {
+  display: inline;
+  flex: 0 0 auto;
+  color: var(--tl-ink2);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+#pageTools .tools-head #toolsMeta .tools-meta__info[hidden] {
+  display: none;
+}
+
+#pageTools .tools-head #toolsMeta .tools-meta__status {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--tl-ink3);
+  font-size: 14px;
+  font-weight: 400;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#pageTools .tools-head #toolsMeta .tools-meta__info:not([hidden]) + .tools-meta__status::before {
+  content: " · ";
+  white-space: pre;
+}
+
+#pageTools .tools-head .tools-progress {
+  margin-top: 6px;
+}
+
+/* ── Cards: model, eGPU, drive evaluation ── */
+#pageTools .egpu-model-card {
+  display: block;
+  margin: 0 0 12px;
+  padding: 18px;
+  border: 0;
+  border-radius: var(--tl-radius);
+  background: var(--tl-card);
+  box-shadow: var(--tl-shadow);
+}
+
+#pageTools .egpu-model-card[hidden] {
+  display: none;
+}
+
+#pageTools .egpu-model-card::before,
+#pageTools .egpu-model-card::after,
+#pageTools .egpu-model-card__icon {
+  display: none;
+}
+
+#pageTools .egpu-model-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+#pageTools .egpu-model-card__heading {
+  display: flex;
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+#pageTools .egpu-model-card__heading strong {
+  color: var(--tl-ink2);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+#pageTools .egpu-model-card__state,
+#pageTools .egpu-model-card[data-state] .egpu-model-card__state {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--tl-ink3);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#pageTools .egpu-model-card[data-state="error"] .egpu-model-card__state {
+  color: var(--tl-danger);
+}
+
+#pageTools .egpu-model-card[data-state="running"] .egpu-model-card__state,
+#pageTools .egpu-model-card.is-running .egpu-model-card__state {
+  color: var(--tl-accent);
+}
+
+#pageTools .egpu-model-card__detail {
+  margin: 0;
+  color: var(--tl-ink);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  line-height: 1.4;
+}
+
+#pageTools .egpu-model-card__amount {
+  color: var(--tl-ink3);
+  font-size: 13px;
+}
+
+#pageTools .egpu-model-card__track {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--tl-fill);
+}
+
+#pageTools .egpu-model-card__track span {
+  border-radius: 2px;
+  background: var(--tl-ink);
+}
+
+#pageTools .egpu-model-card__footer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#pageTools .egpu-model-card__action.btn {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--tl-fill);
+  box-shadow: none;
+  color: var(--tl-ink);
+  font-size: 14px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+#pageTools .egpu-model-card__action.btn:disabled {
+  opacity: 0.4;
+}
+
+/* model card: kicker, the model's name, its state, and a "바꾸기" pill that opens the model list */
+#pageTools .internal-model-card__top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+#pageTools .internal-model-card__main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#pageTools .internal-model-card__kick {
+  color: var(--tl-ink2);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+#pageTools .internal-model-card__name {
+  margin-top: 4px;
+  overflow: hidden;
+  color: var(--tl-ink);
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#pageTools .internal-model-card .internal-model-card__meta {
+  margin-top: 3px;
+  color: var(--tl-ink3);
+  font-size: 13px;
+  font-weight: 400;
+  white-space: normal;
+}
+
+#pageTools .internal-model-card__change {
+  position: relative;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 34px;
+  padding: 0 15px;
+  border-radius: 999px;
+  background: var(--tl-fill);
+  color: var(--tl-ink);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#pageTools .internal-model-card__change .internal-model-card__select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+#pageTools .internal-model-card__change:has(.internal-model-card__select:disabled) {
+  opacity: 0.45;
+}
+
+#pageTools .internal-model-card__change:focus-within {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+/* the long sentence and the apply button only appear when there is something to say or do */
+#pageTools .internal-model-card:is([data-state="stock"], [data-state="compiled"]) #internalModelDetail {
+  display: none;
+}
+
+#pageTools .internal-model-card #btnInternalModelApply:disabled {
+  display: none;
+}
+
+#pageTools .internal-model-card .internal-model-card__footer:not(:has(#btnInternalModelApply:not(:disabled))) {
+  display: none;
+}
+
+#pageTools .internal-model-card #internalModelAmount:empty {
+  display: none;
+}
+
+/* model choice: the apply button */
+#pageTools .internal-model-card #btnInternalModelApply:not(:disabled) {
+  background: var(--tl-ink);
+  color: var(--tl-card);
+}
+
+/* drive evaluation */
+#pageTools .tuning-advice__changed {
+  color: var(--tl-ink3);
+}
+
+#pageTools .tuning-advice__match {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+#pageTools .tuning-advice__match--split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 136px;
+  align-items: end;
+  gap: 8px 18px;
+}
+
+#pageTools .tuning-advice__match-main {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+#pageTools .tuning-advice__match-label {
+  color: var(--tl-ink2);
+  font-size: 13px;
+  opacity: 1;
+}
+
+#pageTools .tuning-advice__match-value {
+  color: var(--tl-ink);
+  font-size: 48px;
+  font-weight: 700;
+  letter-spacing: -0.05em;
+  line-height: 0.95;
+  font-variant-numeric: tabular-nums;
+}
+
+#pageTools .tuning-advice__match-unit {
+  margin-left: 2px;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+
+#pageTools .tuning-advice__match-bars {
+  display: grid;
+  gap: 10px;
+  padding-bottom: 4px;
+}
+
+#pageTools .tuning-advice__match-bar-head {
+  display: flex;
+  justify-content: space-between;
+  color: var(--tl-ink2);
+  font-size: 12px;
+}
+
+#pageTools .tuning-advice__match-bar-head b {
+  color: var(--tl-ink);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+#pageTools .tuning-advice__match-track {
+  height: 4px;
+  margin-top: 5px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--tl-fill);
+}
+
+#pageTools .tuning-advice__match-track i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--tl-ink);
+}
+
+#pageTools .tuning-advice__match-detail {
+  grid-column: 1 / -1;
+  color: var(--tl-ink3);
+  font-size: 12px;
+  line-height: 1.5;
+  opacity: 1;
+}
+
+/* the drive line above the number reads as a caption */
+#pageTools .tuning-advice-card .egpu-model-card__body > .egpu-model-card__detail {
+  color: var(--tl-ink2);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+#pageTools .tuning-advice-card :is(.tuning-advice__rec, .tuning-advice__review) .egpu-model-card__detail {
+  color: var(--tl-ink2);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+#pageTools .tuning-advice__rec,
+#pageTools .tuning-advice__review {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 18px 0 0;
+  padding: 16px 0 0;
+  border: 0;
+  border-top: 1px solid var(--tl-line);
+  border-radius: 0;
+  background: none;
+}
+
+#pageTools .tuning-advice__rec-headline,
+#pageTools .tuning-advice__review > strong {
+  color: var(--tl-ink);
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  line-height: 1.4;
+}
+
+#pageTools .tuning-advice__rec--change .tuning-advice__rec-headline {
+  color: var(--tl-accent);
+}
+
+#pageTools :is(.tuning-advice__rec, .tuning-advice__review) p {
+  margin: 0;
+  color: var(--tl-ink2);
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+#pageTools .tuning-advice__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 7px;
+  color: var(--tl-ink3);
+  font-size: 13px;
+  letter-spacing: -0.01em;
+}
+
+#pageTools .tuning-advice__foot-note {
+  min-width: 0;
+}
+
+#pageTools .tuning-advice__more-toggle {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tl-ink2);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#pageTools .tuning-advice__more-toggle::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-top: 1.6px solid currentColor;
+  border-right: 1.6px solid currentColor;
+  transform: rotate(45deg);
+}
+
+#pageTools .tuning-advice__more-toggle[aria-expanded="true"]::after {
+  transform: rotate(-45deg);
+}
+
+#pageTools .tuning-advice__more {
+  margin-top: 12px;
+}
+
+#pageTools .tuning-advice__more[hidden] {
+  display: none;
+}
+
+#pageTools .tuning-advice__list {
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+#pageTools .tuning-advice__list li {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--tl-line);
+  color: var(--tl-ink);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+#pageTools .tuning-advice__list li:last-child {
+  border-bottom: 0;
+}
+
+#pageTools .tuning-advice__details {
+  margin-top: 12px;
+}
+
+#pageTools .tuning-advice__details summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  color: var(--tl-ink2);
+  font-size: 14px;
+  font-weight: 600;
+  list-style: none;
+  cursor: pointer;
+}
+
+#pageTools .tuning-advice__details summary::-webkit-details-marker {
+  display: none;
+}
+
+#pageTools .tuning-advice__details summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-top: 1.6px solid currentColor;
+  border-right: 1.6px solid currentColor;
+  transform: rotate(45deg);
+  transition: transform 0.15s ease;
+}
+
+#pageTools .tuning-advice__details[open] summary::before {
+  transform: rotate(135deg);
+}
+
+#pageTools .tuning-advice__table {
+  margin-top: 12px;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+#pageTools .tuning-advice__table-title {
+  color: var(--tl-ink);
+  font-size: 15px;
+  font-weight: 700;
+}
+
+#pageTools .tuning-advice__table-hint {
+  display: block;
+  margin: 2px 0 6px;
+  color: var(--tl-ink3);
+  font-size: 12px;
+}
+
+#pageTools .tuning-advice__row,
+#pageTools .tuning-advice__row.is-change,
+#pageTools .tuning-advice__row.is-check {
+  margin: 0;
+  padding: 10px 0;
+  border: 0;
+  border-bottom: 1px solid var(--tl-line);
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+#pageTools .tuning-advice__badge,
+#pageTools .tuning-advice__badge.is-change,
+#pageTools .tuning-advice__badge.is-check,
+#pageTools .tuning-advice__badge.is-info {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--tl-ink3);
+  font-size: 12px;
+  font-weight: 650;
+}
+
+#pageTools .tuning-advice__badge.is-change {
+  color: var(--tl-accent);
+}
+
+#pageTools .tuning-advice__row-value {
+  font-variant-numeric: tabular-nums;
+}
+
+#pageTools .tuning-advice__row-reason {
+  color: var(--tl-ink2);
+}
+
+#pageTools .tuning-advice__footer {
+  margin-top: 14px;
+}
+
+/* ── Sections ── */
+#pageTools .tools-section {
+  margin: 0;
+}
+
+#pageTools .tools-section__title {
+  margin: 28px 4px 10px;
+  color: var(--tl-ink2);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+#pageTools .tools-section__note {
+  margin: 8px 6px 0;
+  color: var(--tl-ink3);
+  font-size: 13px;
+}
+
+#pageTools .tools-card {
+  border-radius: var(--tl-radius);
+  background: var(--tl-card);
+  box-shadow: var(--tl-shadow);
+  overflow: hidden;
+}
+
+/* rows */
+#pageTools .tools-list > .tools-row.btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  margin: 0;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 0;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--tl-ink);
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  text-align: left;
+  text-decoration: none;
+  line-height: 1.3;
+  transform: none;
+}
+
+#pageTools .tools-list > .tools-row.btn + .tools-row.btn {
+  background-image: linear-gradient(var(--tl-line), var(--tl-line));
+  background-position: 18px 0;
+  background-size: calc(100% - 36px) 1px;
+  background-repeat: no-repeat;
+}
+
+#pageTools .tools-list > .tools-row.btn:not(.btn--danger):not(.tools-row--switch)::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px 0 auto;
+  border-top: 1.7px solid var(--tl-ink3);
+  border-right: 1.7px solid var(--tl-ink3);
+  transform: rotate(45deg);
+}
+
+#pageTools .tools-list > .tools-row.btn:active {
+  background-color: var(--tl-fill);
+}
+
+@media (hover: hover) {
+  #pageTools .tools-list > .tools-row.btn:hover {
+    background-color: color-mix(in srgb, var(--tl-ink) 3%, transparent);
+  }
+}
+
+#pageTools .tools-list > .tools-row.btn:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+
+#pageTools .tools-list > .tools-row.btn--danger {
+  color: var(--tl-danger);
+}
+
+#pageTools .tools-list > .tools-row.btn:disabled {
+  opacity: 0.45;
+}
+
+/* the update row leads its section: "새 커밋 3개", the branch and last update beneath, and an ink "받기" pill */
+#pageTools .tools-list > .tools-row--lead.btn {
+  min-height: 0;
+  padding: 16px 18px;
+}
+
+#pageTools .tools-list > .tools-row--lead.btn::after {
+  display: none;
+}
+
+#pageTools .tools-row__main {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-width: 0;
+}
+
+#pageTools .tools-row--lead .tools-row__head {
+  color: var(--tl-ink);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+#pageTools .tools-row__sub {
+  margin-top: 3px;
+  overflow: hidden;
+  color: var(--tl-ink2);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#pageTools .tools-row__sub:empty {
+  display: none;
+}
+
+#pageTools .tools-row__pill {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  height: 34px;
+  padding: 0 15px;
+  border-radius: 999px;
+  background: var(--tl-ink);
+  color: var(--tl-card);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+#pageTools .tools-row__value {
+  margin-left: auto;
+  color: var(--tl-ink2);
+  font-weight: 500;
+}
+
+#pageTools .tools-list > .tools-row.btn:has(.tools-row__value:not(:empty))::after {
+  margin-left: 10px;
+}
+
+#pageTools .git-pull-btn .git-pull-btn__badge,
+#pageTools .git-pull-btn .git-pull-btn__badge[data-state] {
+  display: inline;
+  min-width: 0;
+  height: auto;
+  margin-left: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--tl-ink3);
+  font-size: 17px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+#pageTools .git-pull-btn .git-pull-btn__badge[data-state="updates"] {
+  color: var(--tl-accent);
+}
+
+#pageTools .git-pull-btn .git-pull-btn__badge:is([data-state="current"], [data-state="waiting"], [hidden]) {
+  display: none;
+}
+
+#pageTools .git-pull-btn .git-pull-btn__badge[data-state="error"] {
+  color: var(--tl-danger);
+}
+
+/* what the waiting update changes, under the update row (services/update_notes.py) */
+#pageTools .tools-list > .git-pull-notes {
+  margin-top: -6px;
+  padding: 0 18px 16px;
+  color: var(--tl-ink2);
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+}
+
+#pageTools .tools-list > .git-pull-notes[hidden] {
+  display: none;
+}
+
+#pageTools .git-pull-notes__title {
+  margin-bottom: 4px;
+  color: var(--tl-ink);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+#pageTools .git-pull-notes__list,
+#pageTools .git-pull-notes__commits {
+  margin: 0;
+  padding-left: 18px;
+}
+
+#pageTools .git-pull-notes__list li + li,
+#pageTools .git-pull-notes__commits li + li {
+  margin-top: 4px;
+}
+
+#pageTools .git-pull-notes__more-items {
+  color: var(--tl-ink3);
+  list-style: none;
+  margin-left: -18px;
+}
+
+#pageTools .git-pull-notes__fold {
+  margin-top: 8px;
+  color: var(--tl-ink3);
+  font-size: 13px;
+}
+
+#pageTools .git-pull-notes__fold summary {
+  cursor: pointer;
+}
+
+#pageTools .git-pull-notes__commits {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+#pageTools .tools-list > .git-pull-notes + .tools-row.btn {
+  background-image: linear-gradient(var(--tl-line), var(--tl-line));
+  background-position: 18px 0;
+  background-size: calc(100% - 36px) 1px;
+  background-repeat: no-repeat;
+}
+
+/* the recording row ends in a switch drawn from its state */
+#pageTools .tools-list > .tools-row--switch.btn::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 50px;
+  height: 30px;
+  margin-left: auto;
+  border-radius: 15px;
+  background:
+    radial-gradient(circle 12px at 15px 15px, var(--c-knob-off) 11.5px, transparent 12.5px),
+    var(--tl-fill);
+  transition: background 0.18s ease;
+}
+
+#pageTools .tools-list > .tools-row--switch.btn[data-state="on"]::after {
+  background:
+    radial-gradient(circle 12px at 35px 15px, var(--tl-card) 11.5px, transparent 12.5px),
+    var(--tl-ink);
+}
+
+#pageTools .tools-list > .tools-row--switch.btn.active,
+#pageTools .tools-list > .tools-row--switch.btn[data-state="on"] {
+  color: var(--tl-ink);
+  background-color: transparent;
+}
+
+/* shortcuts: tiles */
+#pageTools .tools-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+}
+
+#pageTools .tools-tiles > :is(.btn, a.btn) {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 72px;
+  margin: 0;
+  padding: 15px 16px 14px;
+  border: 0;
+  border-radius: var(--tl-radius);
+  background: var(--tl-card);
+  box-shadow: var(--tl-shadow);
+  color: var(--tl-ink);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  text-align: left;
+  text-decoration: none;
+  line-height: 1.3;
+  transform: none;
+}
+
+#pageTools .tools-tile__sub {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--tl-ink2);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+#pageTools .tools-tile__sub:empty {
+  display: none;
+}
+
+#pageTools .tools-tiles > :is(.btn, a.btn):active {
+  background: var(--tl-fill);
+}
+
+#pageTools .tools-tiles > :is(.btn, a.btn):focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+/* settings backup: a grid of six buttons in one card */
+#pageTools .tools-grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  padding: 14px;
+}
+
+#pageTools .tools-grid3 > .btn {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  margin: 0;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--tl-fill);
+  box-shadow: none;
+  color: var(--tl-ink);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  transform: none;
+}
+
+#pageTools .tools-grid3 > .btn:active {
+  background: var(--tl-fill-press);
+}
+
+@media (min-width: 720px) {
+  #pageTools .tools-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ── Notification dock and log ──
+   Phones pull it down over the page; wide screens keep it beside the tools. Both use the page's own surfaces. */
+@media (max-width: 999px), (aspect-ratio < 13/10) and (max-width: 639px), (aspect-ratio < 13/10) and (max-height: 649px) {
+  #pageTools.page--tools > .tools-console-dock {
+    background: color-mix(in srgb, var(--md-surface) 94%, transparent);
+    border-top: 0;
+    box-shadow: none;
+  }
+
+  #pageTools.page--tools > .tools-console-dock.tools-notifications--portrait::after {
+    background: var(--tl-ink3);
+    box-shadow: none;
+  }
+}
+
+#pageTools .tools-console-log__card + .tools-console-log__card {
+  border-top-color: var(--tl-line);
+}
+
+#pageTools .tools-console-log__card.is-expanded {
+  background: var(--tl-fill);
+}
+
+#pageTools .tools-console-log__clearBtn {
+  border: 0;
+  background: var(--tl-fill);
+  box-shadow: none;
+  color: var(--tl-ink);
+}
+
+#pageTools .tools-console-log__footer {
+  background: linear-gradient(180deg, transparent, var(--md-surface) 62%);
+}
+
+#pageTools .tools-console-shell {
+  border: 0;
+  border-radius: var(--tl-radius);
+  background: var(--tl-card);
+  box-shadow: var(--c-bar-shadow), inset 0 0 0 1px var(--tl-line);
+}
+
+#pageTools .tools-console-log {
+  border-color: var(--tl-line);
+  background: var(--tl-card);
+  box-shadow: none;
+  color: var(--tl-ink);
+}
+
+#pageTools .tools-progress[hidden] {
+  display: none;
+}
+
+/* command: a "$" field and an ink "실행" button */
+#pageTools .tools-command-card {
+  padding: 14px;
+}
+
+#pageTools .tools-command.tools-console-form {
+  display: flex !important;
+  grid-template-columns: none;
+  align-items: center;
+  gap: 8px;
+  height: auto;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+#pageTools .tools-command__field {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  height: 46px;
+  padding: 0 14px;
+  border-radius: 13px;
+  background: var(--tl-fill);
+}
+
+#pageTools .tools-command .tools-console-prompt {
+  margin-right: 8px;
+  color: var(--tl-ink2);
+  font-family: var(--font-mono);
+  font-size: 14px;
+}
+
+#pageTools .tools-command #sysCmdInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--tl-ink);
+  font-family: var(--font-mono);
+  font-size: 14px;
+  outline: none;
+}
+
+#pageTools .tools-command #sysCmdInput::placeholder {
+  color: var(--tl-ink3);
+}
+
+#pageTools .tools-command__run.btn {
+  flex: 0 0 auto;
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 13px;
+  font-size: 14px;
+  font-weight: 650;
+}
+
+#pageTools .tools-command .tools-console-iconBtn {
+  display: none;
+}
+
+#pageTools .tools-command-card .tools-console-help {
+  display: block !important;
+  margin: 10px 2px 0;
+  color: var(--tl-ink3);
+  font-size: 13px;
+}
+
+#pageTools .tools-command-card .tools-console-help[hidden] {
+  display: none !important;
+}
+
+#pageTools .tools-head #toolsMeta .tools-meta__info:not([hidden]) ~ .tools-meta__status.is-idle:not(.has-unread) {
+  display: none;
+}
+
+/* Big screens: the tools column keeps a readable width; the log stays at the right */
+@media (min-width: 1000px) {
+  #pageTools .tools-scroll-stack > * {
+    max-width: 880px;
+  }
+}

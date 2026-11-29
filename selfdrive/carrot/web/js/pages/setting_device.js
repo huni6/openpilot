@@ -13,12 +13,94 @@ let deviceSshStatus = null;
 let deviceSshRefreshTimer = null;
 let deviceSshRefreshInFlight = false;
 let deviceTabLoaded = false;
+const deviceValueRepository = window.CarrotSettingsRuntime?.values || null;
+const DEVICE_VALUE_CACHE_PREFIX = "__device__:";
 
 function mergeDeviceParamValues(values) {
   if (values && typeof values === "object") {
     deviceParamValues = { ...deviceParamValues, ...values };
+    deviceValueRepository?.applyValues?.(values);
   }
   return deviceParamValues;
+}
+
+// Which parameters each device group reads. The server owns this list
+// (services/device_info.py) and ships it in the settings snapshot, so the two
+// sides cannot drift apart. The local arrays remain only as a fallback for a
+// server that predates the snapshot field.
+let deviceGroupParamNames = null;
+
+function hydrateDeviceGroupParamNames(groups) {
+  if (!groups || typeof groups !== "object") return;
+  const next = {};
+  Object.entries(groups).forEach(([groupId, names]) => {
+    if (Array.isArray(names) && names.length) next[groupId] = names.map(String);
+  });
+  if (Object.keys(next).length) deviceGroupParamNames = next;
+}
+
+function getLocalDeviceGroupParamNames(groupId) {
+  if (groupId === "Device") return DEVICE_INFO_PARAMS.slice();
+  if (groupId === "Software") return DEVICE_SOFTWARE_PARAMS.slice();
+  if (groupId === "Toggles") {
+    const names = DEVICE_TOGGLES.map((entry) => entry.param);
+    DEVICE_TOGGLES.forEach((entry) => {
+      if (entry.confirmedParam) names.push(entry.confirmedParam);
+    });
+    names.push("LongitudinalPersonality");
+    return names;
+  }
+  if (groupId === "Developer") {
+    return [
+      ...DEVICE_DEVELOPER_TOGGLES.map((entry) => entry.param),
+      "GithubUsername",
+      "GithubSshKeys",
+    ];
+  }
+  return [];
+}
+
+function getDeviceGroupParamNames(groupId) {
+  const fromServer = deviceGroupParamNames?.[groupId];
+  return Array.isArray(fromServer) ? fromServer.slice() : getLocalDeviceGroupParamNames(groupId);
+}
+
+function getCachedDeviceGroupValues(groupId) {
+  const names = getDeviceGroupParamNames(groupId);
+  if (!names.length || !names.every((name) => Object.prototype.hasOwnProperty.call(deviceParamValues, name))) {
+    return null;
+  }
+  return Object.fromEntries(names.map((name) => [name, deviceParamValues[name]]));
+}
+
+function normalizeDeviceSshStatus(status) {
+  if (!status || typeof status !== "object") return null;
+  return {
+    username: status.username || "",
+    has_keys: Boolean(status.has_keys),
+    key_count: Number(status.key_count || 0),
+    fingerprints: Array.isArray(status.fingerprints) ? status.fingerprints : [],
+    updated_at: status.updated_at || "",
+  };
+}
+
+function hydrateDeviceSettingsSnapshot(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") return false;
+  hydrateDeviceGroupParamNames(snapshot.device_groups);
+  mergeDeviceParamValues(snapshot.device_values || {});
+  if (snapshot.device_network && typeof snapshot.device_network === "object") {
+    deviceNetworkInfo = { ...snapshot.device_network };
+  }
+  const sshStatus = normalizeDeviceSshStatus(snapshot.device_ssh);
+  if (sshStatus) {
+    deviceSshStatus = sshStatus;
+    mergeDeviceParamValues({
+      GithubUsername: sshStatus.username,
+      GithubSshKeys: sshStatus.has_keys ? "1" : "",
+      SshKeyStatus: sshStatus,
+    });
+  }
+  return true;
 }
 
 function getDeviceTypeValue(values = deviceParamValues) {
@@ -65,14 +147,11 @@ function syncSettingTabChrome(tab = CURRENT_SETTING_TAB) {
 function syncSettingTabPanels(tab = CURRENT_SETTING_TAB) {
   const isDevice = tab === "device";
   const carrotTabContent = document.getElementById("carrotTabContent");
-  const deviceSubnav = document.getElementById("deviceSubnav");
   const items = document.getElementById("items");
   const deviceItems = document.getElementById("deviceItems");
 
   setSettingDeviceHidden(carrotTabContent, isDevice);
   setSettingDeviceHidden(deviceTabContent, !isDevice);
-  setSettingDeviceHidden(settingSubnav, isDevice);
-  setSettingDeviceHidden(deviceSubnav, !isDevice);
   setSettingDeviceHidden(items, isDevice);
   setSettingDeviceHidden(deviceItems, !isDevice);
 }
@@ -84,28 +163,24 @@ function syncSettingTabState(tab = CURRENT_SETTING_TAB) {
 }
 
 async function loadDeviceParams(groupId, force = false) {
-  if (!force && deviceGroupLoadPromises.has(groupId)) return deviceGroupLoadPromises.get(groupId);
+  if (deviceGroupLoadPromises.has(groupId)) return deviceGroupLoadPromises.get(groupId);
 
   const promise = (async () => {
+    const names = getDeviceGroupParamNames(groupId);
     let values = {};
-    if (groupId === "Device") {
-      values = await bulkGet(DEVICE_INFO_PARAMS);
-    } else if (groupId === "Software") {
-      values = await bulkGet(DEVICE_SOFTWARE_PARAMS);
-    } else if (groupId === "Toggles") {
-      const names = DEVICE_TOGGLES.map((entry) => entry.param);
-      DEVICE_TOGGLES.forEach((entry) => {
-        if (entry.confirmedParam) names.push(entry.confirmedParam);
+    if (names.length && deviceValueRepository?.loadGroup) {
+      values = await deviceValueRepository.loadGroup(`${DEVICE_VALUE_CACHE_PREFIX}${groupId}`, {
+        names,
+        force,
+        fetchMissing: bulkGet,
       });
-      names.push("LongitudinalPersonality");
+      const latest = deviceValueRepository.peekValues?.(names);
+      if (latest?.complete) values = latest.values;
+    } else if (names.length) {
       values = await bulkGet(names);
-    } else if (groupId === "Developer") {
-      values = await bulkGet([
-        ...DEVICE_DEVELOPER_TOGGLES.map((entry) => entry.param),
-        "GithubUsername",
-        "GithubSshKeys",
-      ]);
-      values.SshKeyStatus = await loadDeviceSshStatus(false);
+    }
+    if (groupId === "Developer") {
+      values.SshKeyStatus = await loadDeviceSshStatus(!force);
     }
     return mergeDeviceParamValues(values);
   })().catch((err) => {
@@ -141,7 +216,6 @@ async function loadDeviceNetwork(useCache = true) {
 
 function renderDeviceGroups(options = {}) {
   const groupContainer = document.getElementById("deviceGroupList");
-  const subnavContainer = document.getElementById("deviceSubnav");
   if (!groupContainer) return;
   const animateGroups = options.animateGroups !== false;
 
@@ -158,38 +232,20 @@ function renderDeviceGroups(options = {}) {
   if (
     !animateGroups &&
     groupContainer.dataset.deviceGroupsSignature === signature &&
-    groupContainer.children.length === groupEntries.length &&
-    (!subnavContainer || subnavContainer.children.length === groupEntries.length)
+    groupContainer.children.length === groupEntries.length
   ) {
     Array.from(groupContainer.children).forEach((button, index) => {
       const entry = groupEntries[index];
-      button.className = "btn groupBtn";
-      if (entry.group.id === CURRENT_DEVICE_GROUP) button.classList.add("active");
-      button.dataset.deviceGroup = entry.group.id;
-      button.innerHTML = `<span class="setting-group-label">${escapeHtml(entry.label)}</span>`;
-      button.onclick = () => selectDeviceGroup(entry.group.id);
+      button.classList.remove("ui-stagger-item");
+      button.classList.toggle("active", entry.group.id === CURRENT_DEVICE_GROUP);
+      button.style.removeProperty("--i");
     });
-
-    if (subnavContainer && subnavContainer.children.length === groupEntries.length) {
-      Array.from(subnavContainer.children).forEach((tab, index) => {
-        const entry = groupEntries[index];
-        tab.className = "setting-subnav__tab";
-        if (entry.group.id === CURRENT_DEVICE_GROUP) tab.classList.add("is-active");
-        tab.dataset.deviceGroup = entry.group.id;
-        tab.textContent = entry.label;
-        tab.onclick = () => selectDeviceGroup(entry.group.id);
-      });
-    }
     if (typeof scheduleSettingOverflowSync === "function") scheduleSettingOverflowSync(groupContainer);
     return;
   }
 
   groupContainer.innerHTML = "";
   groupContainer.dataset.deviceGroupsSignature = signature;
-  if (subnavContainer) {
-    subnavContainer.innerHTML = "";
-    subnavContainer.dataset.deviceGroupsSignature = signature;
-  }
 
   groupEntries.forEach((entry, index) => {
     const group = entry.group;
@@ -200,31 +256,27 @@ function renderDeviceGroups(options = {}) {
     if (animateGroups) button.style.setProperty("--i", String(index));
     if (group.id === CURRENT_DEVICE_GROUP) button.classList.add("active");
     button.dataset.deviceGroup = group.id;
-    button.innerHTML = `<span class="setting-group-label">${escapeHtml(label)}</span>`;
+    // A short line about what the group holds, like the counts on the carrotpilot tiles.
+    const meta = getUIText(`device_group_meta_${group.id}`, "");
+    button.innerHTML = `<span class="setting-group-label">${escapeHtml(label)}</span>`
+      + (meta ? `<span class="setting-group-meta">${escapeHtml(meta)}</span>` : "");
     button.onclick = () => selectDeviceGroup(group.id);
     groupContainer.appendChild(button);
-
-    if (subnavContainer) {
-      const tab = document.createElement("button");
-      tab.type = "button";
-      tab.className = animateGroups ? "setting-subnav__tab ui-stagger-item" : "setting-subnav__tab";
-      if (animateGroups) tab.style.setProperty("--i", String(index));
-      if (group.id === CURRENT_DEVICE_GROUP) tab.classList.add("is-active");
-      tab.dataset.deviceGroup = group.id;
-      tab.textContent = label;
-      tab.onclick = () => selectDeviceGroup(group.id);
-      subnavContainer.appendChild(tab);
-    }
   });
   if (typeof scheduleSettingOverflowSync === "function") scheduleSettingOverflowSync(groupContainer);
 }
 
 function applyDeviceItemsStagger(container) {
   if (!container) return;
-  Array.from(container.children).forEach((child, index) => {
-    if (!child.classList?.contains("setting")) return;
-    child.classList.add("ui-stagger-item");
-    child.style.setProperty("--i", String(index));
+  // Stagger the section-block card(s) like the CarrotPilot tab. Falls back to
+  // direct .setting children if items aren't card-wrapped (defensive).
+  const blocks = container.querySelectorAll(".setting-section-block");
+  const targets = blocks.length
+    ? Array.from(blocks)
+    : Array.from(container.children).filter((c) => c.classList?.contains("setting"));
+  targets.forEach((el, index) => {
+    el.classList.add("ui-stagger-item");
+    el.style.setProperty("--i", String(index));
   });
 }
 
@@ -236,7 +288,7 @@ async function renderDeviceTab(options = {}) {
   syncDeviceGroupChrome(CURRENT_DEVICE_GROUP);
   if (!deviceTabLoaded) {
     deviceTabLoaded = true;
-    loadDeviceParams("Device", true).then(() => {
+    loadDeviceParams("Device", false).then(() => {
       if (CURRENT_SETTING_TAB === "device") renderDeviceGroups({ animateGroups: false });
     });
   }
@@ -245,13 +297,37 @@ async function renderDeviceTab(options = {}) {
   }
 }
 
-async function selectDeviceGroup(groupId) {
+async function selectDeviceGroup(groupId, pushHistory = true) {
   CURRENT_DEVICE_GROUP = groupId || CURRENT_DEVICE_GROUP;
-  renderDeviceGroups();
+  renderDeviceGroups({ animateGroups: false });
   syncSettingTabState("device");
   syncDeviceGroupChrome(CURRENT_DEVICE_GROUP);
+  // Same history-based navigation as the CarrotPilot tab: an "items" entry lets
+  // the title back-chevron / device back button return to the device groups
+  // screen. Skip in compact-landscape split (it always shows items).
+  const splitLandscape =
+    typeof isCompactLandscapeMode === "function" && isCompactLandscapeMode() && CURRENT_PAGE === "setting";
+  if (pushHistory && !splitLandscape) {
+    history.pushState({ page: "setting", tab: "device", screen: "items", deviceGroup: CURRENT_DEVICE_GROUP }, "");
+  }
   await renderDeviceItems(CURRENT_DEVICE_GROUP, true, { animateItems: true });
 }
+
+// Restore the device tab from a popstate without touching history (no push /
+// replace) — mirrors how app.js restores the CarrotPilot tab.
+async function restoreSettingDeviceTab(screen, deviceGroup) {
+  if (typeof CURRENT_SETTING_TAB !== "undefined") CURRENT_SETTING_TAB = "device";
+  syncSettingTabState("device");
+  await renderDeviceTab({ animateGroups: false, animateItems: false });
+  if (screen === "items" && deviceGroup) {
+    await selectDeviceGroup(deviceGroup, false);
+  } else if (typeof showSettingScreen === "function") {
+    showSettingScreen("groups", false);
+  }
+  syncDeviceGroupChrome(CURRENT_DEVICE_GROUP);
+  if (typeof syncDeviceSshRefresh === "function") syncDeviceSshRefresh();
+}
+window.restoreSettingDeviceTab = restoreSettingDeviceTab;
 
 async function loadDeviceSshStatus(useCache = true) {
   if (deviceSshStatus && useCache) return deviceSshStatus;
@@ -327,16 +403,44 @@ async function refreshDeviceSshPanel() {
 async function getDeviceGroupValues(groupId) {
   if (groupId === "RemoteSupport" || groupId === "Jetson" || groupId === "Egpu") return {};
   if (groupId === "Network") {
-    await loadDeviceNetwork(false);
+    await loadDeviceNetwork(true);
     return deviceParamValues;
   }
-  return loadDeviceParams(groupId, true);
+  const cached = getCachedDeviceGroupValues(groupId);
+  if (cached) {
+    // Stale-while-revalidate: render the prepared values now and let the
+    // repository decide whether a background bulk read is actually needed.
+    const previous = JSON.stringify(cached);
+    loadDeviceParams(groupId, false).then((values) => {
+      const latest = getCachedDeviceGroupValues(groupId) || values;
+      if (
+        JSON.stringify(latest) !== previous &&
+        CURRENT_SETTING_TAB === "device" &&
+        CURRENT_DEVICE_GROUP === groupId
+      ) {
+        renderDeviceItems(groupId, false, {
+          silentRefresh: true,
+          preparedValues: latest,
+        }).catch(() => {});
+      }
+    }).catch(() => {});
+    return cached;
+  }
+  return loadDeviceParams(groupId, false);
 }
 
 async function renderDeviceItems(groupId, showItemsScreen = true, options = {}) {
   const itemsContainer = document.getElementById("deviceItems");
   if (!itemsContainer) return;
   const silentRefresh = options.silentRefresh === true;
+
+  // A drill-in from the groups screen triggers the left/right screen slide.
+  // Don't ALSO play the per-item rise (stagger) then — the slide + rise mix is
+  // the jarring combo the user saw. CarrotPilot is slide-only in this case.
+  // Detect it before the screen swaps (items screen still hidden = drill-in).
+  const screenItemsEl = document.getElementById("settingScreenItems");
+  const willSlide = showItemsScreen && !!screenItemsEl &&
+    (screenItemsEl.style.display === "none" || screenItemsEl.classList.contains("hidden"));
 
   syncSettingTabState("device");
   if (showItemsScreen && typeof showSettingScreen === "function") {
@@ -347,7 +451,11 @@ async function renderDeviceItems(groupId, showItemsScreen = true, options = {}) 
     itemsContainer.innerHTML = `<div class="muted mt-md text-center">${escapeHtml(getUIText("loading", "Loading..."))}</div>`;
   }
 
-  const values = await getDeviceGroupValues(groupId);
+  const values = options.preparedValues || await (
+    silentRefresh && groupId === "Network"
+      ? loadDeviceNetwork(false).then(() => deviceParamValues)
+      : getDeviceGroupValues(groupId)
+  );
 
   if (CURRENT_SETTING_TAB !== "device" || CURRENT_DEVICE_GROUP !== groupId) {
     syncDeviceNetworkRefresh();
@@ -355,8 +463,20 @@ async function renderDeviceItems(groupId, showItemsScreen = true, options = {}) 
     return;
   }
 
-  itemsContainer.innerHTML = renderDeviceGroupItems(groupId, values) || `<div class="muted mt-md text-center">-</div>`;
-  if (!silentRefresh && options.animateItems !== false) {
+  // Wrap device items in the same card box the CarrotPilot tab uses
+  // (setting-section-block > setting-group-card > setting-group-card__body) so
+  // the device submenu looks identical, not the old flat rows.
+  const deviceItemsHtml = renderDeviceGroupItems(groupId, values);
+  const nextHtml = deviceItemsHtml
+    ? `<div class="setting-section-block"><div class="setting-group-card"><div class="setting-group-card__body">${deviceItemsHtml}</div></div></div>`
+    : `<div class="muted mt-md text-center">-</div>`;
+  if (silentRefresh && itemsContainer.innerHTML === nextHtml) {
+    syncDeviceNetworkRefresh();
+    syncDeviceSshRefresh();
+    return;
+  }
+  itemsContainer.innerHTML = nextHtml;
+  if (!silentRefresh && options.animateItems !== false && !willSlide) {
     applyDeviceItemsStagger(itemsContainer);
   }
   bindDeviceTabEvents(itemsContainer);
@@ -392,8 +512,8 @@ function renderDeviceGroupItems(groupId, values) {
 
   if (groupId === "Network") return renderNetworkPanel(deviceNetworkInfo || {});
   if (groupId === "RemoteSupport") return renderRemoteSupportPanel();
-  if (groupId === "Jetson") return renderJetsonPanel();
   if (groupId === "Egpu") return renderEgpuPanel();
+  if (groupId === "Jetson") return renderJetsonPanel();
   if (groupId === "Toggles") return renderDeviceToggleItems(data);
   if (groupId === "Developer") return renderDeviceDeveloperItems(data);
   if (groupId === "Software") {
@@ -432,7 +552,7 @@ function renderDeviceToggleItems(values) {
     getUIText("driving_personality_desc", "Aggressive, Standard, Relaxed"),
     getUIText(option.labelKey, option.defaultLabel),
     "btnDevicePersonality",
-    "val pill",
+    "val value-surface",
   );
   return html;
 }
@@ -465,7 +585,12 @@ function syncDeviceGroupChrome(groupId = CURRENT_DEVICE_GROUP) {
   if (typeof settingTitle !== "undefined" && settingTitle) {
     settingTitle.textContent = (UI_STRINGS[LANG].setting || "Setting") + " - " + label;
   }
-  if (typeof itemsTitle !== "undefined" && itemsTitle) {
+  // Use the shared title renderer so the device submenu gets the same
+  // "‹ back" chevron as the CarrotPilot tab (the global itemsTitle click
+  // handler then drives history.back()).
+  if (typeof setSettingItemsTitle === "function") {
+    setSettingItemsTitle(label);
+  } else if (typeof itemsTitle !== "undefined" && itemsTitle) {
     itemsTitle.textContent = label;
   }
 }
@@ -497,6 +622,9 @@ async function switchSettingTab(tab) {
     await renderDeviceTab();
     if (!(typeof isCompactLandscapeMode === "function" && isCompactLandscapeMode()) && typeof showSettingScreen === "function") {
       showSettingScreen("groups", false);
+      // Mark the device-groups base entry so back from a device submenu returns
+      // here (not to the CarrotPilot groups). Mirrors the CarrotPilot flow.
+      history.replaceState({ page: "setting", tab: "device", screen: "groups" }, "");
     }
     syncDeviceGroupChrome(CURRENT_DEVICE_GROUP);
     syncDeviceSshRefresh();
@@ -511,12 +639,25 @@ async function switchSettingTab(tab) {
         animateItems: false,
         scrollMode: "restore",
       });
+      // Device renders its group list with stagger on tab entry. Recreate the
+      // CarrotPilot list after restoring its detail so the split-layout tabs
+      // use the same entrance behavior without animating ordinary drill-in.
+      if (typeof renderGroups === "function") renderGroups({ animateGroups: true });
       return;
     }
   }
 
   if (typeof showSettingScreen === "function") {
     showSettingScreen("groups", false);
+    // Match the device tab: re-render the CarrotPilot groups with the stagger
+    // entrance so switching tabs animates both sides consistently (device
+    // re-renders via renderDeviceTab, CarrotPilot didn't → no animation).
+    if (typeof renderGroups === "function") renderGroups({ animateGroups: true });
+    // Re-sync history to the CarrotPilot groups so back/forward stays in step
+    // with the visible tab after a tab switch.
+    if (!(typeof isCompactLandscapeMode === "function" && isCompactLandscapeMode())) {
+      history.replaceState({ page: "setting", screen: "groups", group: null }, "");
+    }
   }
   if (typeof syncSettingGroupChrome === "function") syncSettingGroupChrome(CURRENT_GROUP);
 }
@@ -542,8 +683,24 @@ window.addEventListener("carrot:languagechange", () => {
 window.addEventListener("carrot:paramchange", (event) => {
   const name = event.detail?.name;
   if (!name) return;
-  mergeDeviceParamValues({ [name]: event.detail?.value });
+  const value = event.detail?.value;
+  mergeDeviceParamValues({ [name]: value });
+  DEVICE_GROUPS.forEach((group) => {
+    if (getDeviceGroupParamNames(group.id).includes(name)) {
+      deviceValueRepository?.setValue?.(name, value, `${DEVICE_VALUE_CACHE_PREFIX}${group.id}`);
+    }
+  });
 });
+
+window.addEventListener("carrot:settings-store", (event) => {
+  if (event.detail?.status === "ready") {
+    hydrateDeviceSettingsSnapshot(event.detail.snapshot);
+  }
+});
+
+if (window.CarrotSettingsStore?.status === "ready") {
+  hydrateDeviceSettingsSnapshot(window.CarrotSettingsStore.peek?.());
+}
 
 document.addEventListener("visibilitychange", syncDeviceNetworkRefresh);
 document.addEventListener("visibilitychange", syncDeviceSshRefresh);

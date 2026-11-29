@@ -15,10 +15,29 @@ def _request_summary(body: bytes) -> dict:
       "cameras": payload.get("cameras"),
       "bridge_services_in": payload.get("bridge_services_in"),
       "bridge_services_out": payload.get("bridge_services_out"),
+      "client_id": str(payload.get("client_id") or "")[:128],
+      "takeover": bool(payload.get("takeover")),
+      "carrot_state": bool(payload.get("carrot_state")),
       "sdp_bytes": len(str(payload.get("sdp") or "")),
     }
   except Exception:
     return {}
+
+
+# This branch runs the stock system.webrtc.webrtcd, whose StreamRequestBody takes
+# only these fields and rejects anything else. Carrot Vision also sends client,
+# attempt and ownership fields meant for carrot_webrtcd; drop them on the way.
+WEBRTCD_REQUEST_FIELDS = ("sdp", "cameras", "bridge_services_in", "bridge_services_out")
+
+
+def _webrtcd_body(body: bytes) -> bytes:
+  try:
+    payload = json.loads(body.decode("utf-8"))
+  except (UnicodeDecodeError, ValueError):
+    return body
+  if not isinstance(payload, dict):
+    return body
+  return json.dumps({key: payload[key] for key in WEBRTCD_REQUEST_FIELDS if key in payload}).encode("utf-8")
 
 
 async def proxy_stream(request: web.Request) -> web.StreamResponse:
@@ -35,7 +54,7 @@ async def proxy_stream(request: web.Request) -> web.StreamResponse:
   sess: ClientSession = request.app["http"]
 
   try:
-    async with sess.post(WEBRTCD_URL, data=body, headers={"Content-Type": ct},
+    async with sess.post(WEBRTCD_URL, data=_webrtcd_body(body), headers={"Content-Type": ct},
                          timeout=ClientTimeout(total=5)) as resp:
       resp_body = await resp.read()
       out = web.Response(body=resp_body, status=resp.status)
@@ -50,7 +69,9 @@ async def proxy_stream(request: web.Request) -> web.StreamResponse:
         "elapsed_ms": round((time.monotonic() - started_at) * 1000, 1),
       })
       return out
-  except asyncio.TimeoutError:
+  except asyncio.CancelledError:
+    raise
+  except TimeoutError:
     record_stream_proxy_event({
       **base_event,
       "ok": False,

@@ -1,38 +1,31 @@
 /* ── Desktop: full-width footer with centered content ─────────────────── */
 @media (min-width: 769px) {
   .topbar {
-    left: 0;
-    right: 0;
-    bottom: 0;
-    width: auto;
     height: calc(var(--nav-bar-height-desktop) + env(safe-area-inset-bottom, 0px));
     min-height: calc(var(--nav-bar-height-desktop) + env(safe-area-inset-bottom, 0px));
     max-height: calc(var(--nav-bar-height-desktop) + env(safe-area-inset-bottom, 0px));
-    transform: translateZ(0);
-    border: 0;
-    border-top: 1px solid var(--md-stroke-soft);
-    border-radius: 0;
-    justify-content: space-around;
-    gap: 0;
-    padding: 0 max(var(--sp-lg), calc((100vw - var(--content-max-width)) / 2));
-    box-shadow: none;
+    padding: 8px max(28px, calc((100vw - var(--content-max-width)) / 2 + 14px)) calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .topbar::before {
+    top: 8px;
+    left: max(14px, calc((100vw - var(--content-max-width)) / 2));
+    right: max(14px, calc((100vw - var(--content-max-width)) / 2));
+    bottom: calc(10px + env(safe-area-inset-bottom, 0px));
   }
 
   .topbar .nav-btn {
     flex: 1 1 0;
-    height: var(--nav-bar-height-desktop);
-    flex-direction: column;
-    font-size: var(--fs-nav-desktop);
-    padding: 16px 10px 18px;
-    min-height: 0;
-    gap: 0;
+    height: auto;
+    font-size: 12px;
+    padding: 0 10px;
   }
 
   .topbar .nav-btn.langToggle {
     margin-left: 0;
   }
 
-  .page {
+  .page:not(.page--full):not(.page--setting) {
     padding-bottom: var(--page-bottom-gutter, calc(var(--nav-bar-height-desktop) + 22px + env(safe-area-inset-bottom, 0px)));
     min-height: var(--page-min-height, calc(var(--app-vv-height, 100dvh) - var(--nav-bar-height-desktop) - env(safe-area-inset-bottom, 0px)));
   }
@@ -71,7 +64,9 @@
 
 }
 
-@media (orientation: landscape) {
+/* Wide layout: left nav rail. Tracks viewport.js LAYOUT_WIDE_QUERY:
+   landscape-ish viewports, fold/viewport segments, and large fold/tablet panels. */
+@media (min-aspect-ratio: 13/10), (horizontal-viewport-segments: 2), (vertical-viewport-segments: 2), (min-width: 640px) and (min-height: 650px) {
   :root {
     --nav-bar-height: 0px;
     --nav-rail-width: 92px;
@@ -87,20 +82,26 @@
     min-height: 0;
     max-height: none;
     flex-direction: column;
-    justify-content: space-between;
+    justify-content: center;
     align-items: stretch;
+    gap: 6px;
+    background: var(--md-surface);
     border-top: 0;
-    border-right: 1px solid var(--md-stroke-soft);
-    padding: 0;
+    border-right: 1px solid var(--c-line);
+    padding: 12px 10px;
+  }
+
+  .topbar::before {
+    display: none;
   }
 
   .topbar .nav-btn {
-    flex: 1 1 0;
+    flex: 0 0 auto;
     height: auto;
-    min-height: 52px;
-    padding: 10px 6px;
-    font-size: var(--fs-nav);
-    font-weight: 700;
+    min-height: 64px;
+    padding: 8px 4px;
+    font-size: 12px;
+    font-weight: 650;
     justify-content: center;
   }
 
@@ -109,9 +110,9 @@
   }
 
   .topbar .nav-btn.active {
-    color: var(--md-primary);
+    color: var(--md-on-surface);
     font-weight: 700;
-    background: var(--md-primary-state-soft);
+    background: var(--c-fill);
   }
 
   .topbar .nav-btn > span:last-child {
@@ -167,4 +168,11 @@
     transform-origin: right bottom;
   }
 
+}
+
+/* A narrower rail where width is precious (an unfolded Fold, a phone held sideways); only used in the wide layout. */
+@media (max-width: 999px) {
+  :root {
+    --nav-rail-width: 76px;
+  }
 }

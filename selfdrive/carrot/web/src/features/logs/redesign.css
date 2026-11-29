@@ -1,0 +1,84 @@
+/* Logs in the 2026-11-27 design: the dashcam / screen-record switch as ink chips, route cards as soft cards on the
+   page surface, quiet metadata. Colours come from the shared tokens, so the page follows the phone's light/dark. */
+#pageLogs .logs-tabs {
+  --segmented-control-selected-bg: var(--md-on-surface);
+  --segmented-control-selected-fg: var(--md-surface-cont);
+  --segmented-control-item-fg: var(--md-on-surface-var);
+  --segmented-control-item-font-weight: 650;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+#pageLogs .logs-tabs .c-segmented-control__item {
+  min-height: 38px;
+  border-radius: 999px;
+  background: var(--md-surface-cont);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+}
+
+#pageLogs .logs-tabs .c-segmented-control__item.is-active {
+  background: var(--md-on-surface);
+  box-shadow: none;
+  color: var(--md-surface-cont);
+}
+
+#pageLogs .logs-menu__button {
+  border: 0;
+  border-radius: 14px;
+  background: var(--md-surface-cont);
+  box-shadow: var(--c-card-shadow), inset 0 0 0 1px var(--c-line);
+  color: var(--md-on-surface);
+}
+
+#pageLogs .dashcam-route-card {
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--c-radius-card);
+  background: var(--md-surface-cont);
+  box-shadow: var(--c-card-shadow);
+}
+
+#pageLogs .dashcam-route-title {
+  color: var(--md-on-surface);
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
+}
+
+#pageLogs .dashcam-route-media-info {
+  border-top: 0;
+  background: transparent;
+}
+
+/* segments: soft rows on the shared fill instead of outlined boxes; pill buttons in the selection column */
+#pageLogs .dashcam-segment-tile {
+  border: 0;
+  border-radius: 12px;
+  background: var(--c-fill);
+  box-shadow: none;
+}
+
+@media (hover: hover) {
+  #pageLogs .dashcam-segment-tile:hover {
+    background: var(--c-fill-press);
+  }
+}
+
+#pageLogs .dashcam-segment-thumb {
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+#pageLogs .dashcam-selection-row .smallBtn {
+  border: 0;
+  border-radius: 999px;
+  box-shadow: none;
+  font-weight: 650;
+}
+
+#pageLogs .dashcam-selection-count {
+  color: var(--md-on-surface-var);
+}

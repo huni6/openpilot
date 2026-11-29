@@ -1,174 +1,136 @@
 "use strict";
 
-// Setting page — groups, items, value cache, search, subnav, screen layout.
+// Setting page — groups, items, value cache, search, screen layout.
 
-let settingsLoadPromise = null;
-let settingValueWarmupTimer = null;
-let settingValueWarmupPromise = null;
+let settingsEntryViewPromise = null;
+let settingInitialLoadingTimer = null;
 let settingRestoreRefreshTimer = null;
-const SETTING_VALUES_TTL_MS = 60000;
-const settingValueCache = new Map();
-const settingGroupValueCache = new Map();
-const settingGroupValuePromises = new Map();
+const SETTING_INITIAL_SKELETON_ROWS = 5;
+const SETTING_INITIAL_SKELETON_DELAY_MS = 140;
+const carrotSettingsRuntime = window.CarrotSettingsRuntime;
+if (
+  !carrotSettingsRuntime?.aux ||
+  !carrotSettingsRuntime?.catalog ||
+  !carrotSettingsRuntime?.derived ||
+  !carrotSettingsRuntime?.docs ||
+  !carrotSettingsRuntime?.context ||
+  !carrotSettingsRuntime?.entry ||
+  !carrotSettingsRuntime?.view ||
+  !carrotSettingsRuntime?.values
+) {
+  throw new Error("CarrotSettingsRuntime is unavailable");
+}
+// Row markup, step behaviour and segment keyboard support all come from the
+// shared UI bundle. Fail here rather than at the first render of every row.
+if (!window.CarrotUI?.settingRow?.createControl || !window.CarrotUI?.numericStepper?.create) {
+  throw new Error("Carrot setting row components are unavailable");
+}
+const settingAuxState = carrotSettingsRuntime.aux;
+const settingCatalogState = carrotSettingsRuntime.catalog;
+const settingDerivedRuntime = carrotSettingsRuntime.derived;
+const settingDocumentationRuntime = carrotSettingsRuntime.docs;
+const settingContextRuntime = carrotSettingsRuntime.context;
+const settingEntryRuntime = carrotSettingsRuntime.entry;
+const settingViewRuntime = carrotSettingsRuntime.view;
+const settingValueRepository = carrotSettingsRuntime.values;
+const SETTING_VALUES_TTL_MS = settingValueRepository.defaultTtlMs;
 
-let settingSubnavSettleTimer = null;
-let settingSubnavProgrammaticScroll = false;
-let settingSubnavFocusTimer = null;
-
-const SETTING_FAVORITES_GROUP = "__setting_favorites__";
-const SETTING_PROFILES_DIVIDER = "__setting_profiles_divider__";
-const SETTING_PROFILE_GROUP_PREFIX = "__setting_profile__:";
-const SETTING_CATEGORY_DIVIDER_PREFIX = "__setting_category__:";
+const SETTING_FAVORITES_GROUP = settingDerivedRuntime.ids.favoritesGroup;
+const SETTING_INLINE_SEARCH_GROUP = settingDerivedRuntime.ids.searchGroup;
+const settingSearchRuntime = carrotSettingsRuntime.search;
+// Retired overlay search panel (hamburger menu / profile card). Its entry
+// points are hidden and openSettingSearchPanel() is a no-op while false; the
+// implementation stays for profile-scoped search parity. Flip to true to
+// restore the entries.
+const SETTING_OVERLAY_SEARCH_ENABLED = false;
+let settingInlineSearchQuery = "";
+let settingInlineSearchPreviousGroup = null;
+// Field behaviour (debounce, IME, clear button, slot mounting, labels) lives in
+// features/settings/search/inline.js; the page keeps the navigation that
+// onApply triggers (search group, history, screen transitions).
+const settingInlineSearchView = settingSearchRuntime.createInline({
+  elements: {
+    form: document.getElementById("settingInlineSearch"),
+    input: document.getElementById("settingInlineSearchInput"),
+    clear: document.getElementById("settingInlineSearchClear"),
+    status: document.getElementById("settingInlineSearchStatus"),
+  },
+  // The visible title/hint were removed; the label only names the field for
+  // assistive tech.
+  getLabels: () => ({
+    label: getUIText("setting_inline_search", "Find settings"),
+    placeholder: getUIText("setting_inline_search_placeholder", "e.g. deceleration, TF"),
+    clear: getUIText("setting_inline_search_clear", "Clear search"),
+  }),
+  getStatusText: () => (settingInlineSearchQuery ? getSettingInlineSearchCountLabel() : ""),
+  onApply: (query) => applySettingInlineSearch(query),
+  onError: (error) => showAppToast(error?.message || String(error), { tone: "error" }),
+});
 const SETTING_FAVORITES_LONG_PRESS_MS = 620;
 const SETTING_FAVORITES_MOVE_TOLERANCE = 10;
-const settingFavoritesState = {
-  names: [],
-  loaded: false,
-  loadPromise: null,
-};
-const settingProfilesState = {
-  profiles: [],
-  loaded: false,
-  loadPromise: null,
-};
 const settingProfileSectionExpandedState = new Map();
+const settingProfileMenuActions = new WeakMap();
+const settingProfileMenuControllers = new Map();
+let settingSoundSampleAudio = null;
+
+function getSettingDerivedModel() {
+  return settingDerivedRuntime.getModel({
+    catalog: SETTINGS,
+    favorites: settingAuxState.favorites.get(),
+    profiles: settingAuxState.profiles.get(),
+    language: LANG,
+    labels: {
+      favorites: getSettingFavoritesLabel(),
+      profiles: getSettingProfilesLabel(),
+    },
+  });
+}
 
 function isSettingFavoritesGroup(group) {
   return group === SETTING_FAVORITES_GROUP;
 }
 
-function isSettingProfilesDivider(entry) {
-  return entry?.group === SETTING_PROFILES_DIVIDER || entry === SETTING_PROFILES_DIVIDER;
-}
-
-function isSettingCategoryDivider(entry) {
-  return String(entry?.group || "").startsWith(SETTING_CATEGORY_DIVIDER_PREFIX);
-}
-
-function isSettingAnyDivider(entry) {
-  return isSettingProfilesDivider(entry) || isSettingCategoryDivider(entry);
-}
-
 // 대>중>소 노드(카테고리/그룹/섹션)의 현재 언어 라벨. ko/en/zh 직접 보유 노드용.
 function settingNodeLabel(node) {
-  if (!node) return "";
-  if (LANG === "zh") return node.zh || node.en || node.ko || "";
-  if (LANG === "ko") return node.ko || node.en || node.zh || "";
-  return node.en || node.ko || node.zh || "";
+  return settingDerivedRuntime.localizedNodeLabel(node, LANG);
 }
 
-// /api/settings 의 categories(대>중>소)가 있으면 groups/items_by_group 를
-// 중-group id 키 기준으로 정규화한다. 각 항목엔 소-섹션 라벨을 __section 으로 부착.
-// categories 가 없으면(구버전) 아무것도 바꾸지 않아 기존 평면 UI 로 폴백.
-function normalizeSettingCategories(j) {
-  if (!j || !Array.isArray(j.categories) || !j.categories.length) return;
-  const idx = {};
-  Object.values(j.items_by_group || {}).forEach((list) => {
-    (list || []).forEach((it) => { if (it && it.name) idx[it.name] = it; });
-  });
-  const flatGroups = [];
-  const newItemsByGroup = {};
-  j.categories.forEach((cat) => {
-    (cat.groups || []).forEach((g) => {
-      flatGroups.push({ group: g.id, ko: g.ko, en: g.en, zh: g.zh, count: g.count, category: cat.id });
-      const items = [];
-      (g.sections || []).forEach((sec) => {
-        // 라벨이 없어도(단일 직속 섹션) 카드는 만들도록 항상 객체로 둔다.
-        const secLabel = { id: sec.id, ko: sec.ko, en: sec.en, zh: sec.zh };
-        (sec.items || []).forEach((name) => {
-          const def = idx[name];
-          if (def) items.push(Object.assign({}, def, { __section: secLabel }));
-        });
-      });
-      newItemsByGroup[g.id] = items;
-    });
-  });
-  j.groups = flatGroups;
-  j.items_by_group = newItemsByGroup;
+// A parameter item stores its title in title/etitle/ctitle, not ko/en/zh, so
+// it needs the item text resolver, not the node label one.
+function settingItemTitle(item, fallback = "") {
+  return settingDerivedRuntime.localizedItemText(item, "title", "etitle", fallback, LANG);
 }
 
 function settingProfileGroup(profileId) {
-  return SETTING_PROFILE_GROUP_PREFIX + String(profileId || "");
+  return getSettingDerivedModel().profileGroup(profileId);
 }
 
 function isSettingProfileGroup(group) {
-  return String(group || "").startsWith(SETTING_PROFILE_GROUP_PREFIX);
-}
-
-function getSettingProfileIdFromGroup(group) {
-  return isSettingProfileGroup(group) ? String(group).slice(SETTING_PROFILE_GROUP_PREFIX.length) : "";
+  return getSettingDerivedModel().isProfileGroup(group);
 }
 
 function getSettingProfileById(profileId) {
-  const id = String(profileId || "");
-  return settingProfilesState.profiles.find((profile) => profile?.id === id) || null;
+  return getSettingDerivedModel().getProfileById(profileId);
 }
 
 function getSettingProfileByGroup(group) {
-  return getSettingProfileById(getSettingProfileIdFromGroup(group));
-}
-
-function normalizeSettingFavoriteNames(names) {
-  const out = [];
-  const seen = new Set();
-  (Array.isArray(names) ? names : []).forEach((item) => {
-    const name = String(item || "").trim();
-    if (!name || seen.has(name)) return;
-    seen.add(name);
-    out.push(name);
-  });
-  return out;
+  return getSettingDerivedModel().getProfileByGroup(group);
 }
 
 function findSettingItemByName(name) {
-  const target = String(name || "").trim();
-  if (!target || !SETTINGS?.items_by_group) return null;
-
-  for (const [group, list] of Object.entries(SETTINGS.items_by_group)) {
-    const item = (list || []).find((entry) => entry?.name === target);
-    if (item) return { group, item };
-  }
-  return null;
-}
-
-function getFavoriteSettingEntries() {
-  return settingFavoritesState.names
-    .map((name) => findSettingItemByName(name))
-    .filter(Boolean);
-}
-
-function getSettingGroupOrderIndex(group) {
-  const groups = SETTINGS?.groups || [];
-  const index = groups.findIndex((entry) => entry?.group === group);
-  return index >= 0 ? index : 9999;
-}
-
-function getSettingItemOrderIndex(group, name) {
-  const list = SETTINGS?.items_by_group?.[group] || [];
-  const index = list.findIndex((entry) => entry?.name === name);
-  return index >= 0 ? index : 9999;
+  return getSettingDerivedModel().findItemByName(name);
 }
 
 function getProfileSettingEntries(profile) {
-  const values = profile?.values || {};
-  return Object.keys(values)
-    .map((name) => findSettingItemByName(name))
-    .filter(Boolean)
-    .sort((a, b) => {
-      const groupDelta = getSettingGroupOrderIndex(a.group) - getSettingGroupOrderIndex(b.group);
-      if (groupDelta) return groupDelta;
-      const itemDelta = getSettingItemOrderIndex(a.group, a.item.name) - getSettingItemOrderIndex(b.group, b.item.name);
-      if (itemDelta) return itemDelta;
-      return String(a.item.name).localeCompare(String(b.item.name));
-    });
+  return getSettingDerivedModel().getProfileEntries(profile);
 }
 
 function getValidSettingFavoriteNames() {
-  return getFavoriteSettingEntries().map((entry) => entry.item.name).filter(Boolean);
+  return getSettingDerivedModel().getValidFavoriteNames();
 }
 
 function isSettingFavorite(name) {
-  return settingFavoritesState.names.includes(String(name || "").trim());
+  return settingAuxState.favorites.get().includes(String(name || "").trim());
 }
 
 function getSettingFavoritesLabel() {
@@ -180,82 +142,40 @@ function getSettingProfilesLabel() {
 }
 
 function getSettingGroupsForDisplay() {
-  const out = [
-    {
-      group: SETTING_FAVORITES_GROUP,
-      count: getFavoriteSettingEntries().length,
-      virtual: true,
-    },
-  ];
-  const cats = SETTINGS?.categories;
-  if (Array.isArray(cats) && cats.length) {
-    cats.forEach((cat) => {
-      out.push({
-        group: SETTING_CATEGORY_DIVIDER_PREFIX + (cat.id || ""),
-        label: settingNodeLabel(cat),
-        divider: true,
-        virtual: true,
-      });
-      (cat.groups || []).forEach((g) => {
-        out.push({ group: g.id, ko: g.ko, en: g.en, zh: g.zh, count: g.count, category: cat.id });
-      });
-    });
-  } else {
-    out.push(...(SETTINGS?.groups || []));
-  }
-  const profiles = settingProfilesState.profiles || [];
-  if (profiles.length) {
-    out.push({
-      group: SETTING_PROFILES_DIVIDER,
-      label: getSettingProfilesLabel(),
-      divider: true,
-      virtual: true,
-    });
-    profiles.forEach((profile) => {
-      out.push({
-        group: settingProfileGroup(profile.id),
-        count: getProfileSettingEntries(profile).length,
-        label: profile.name,
-        profile,
-        virtual: true,
-      });
-    });
-  }
-  return out;
+  const groups = getSettingDerivedModel().getGroupsForDisplay();
+  // Search leads the menu; favorites follows directly below it.
+  groups.unshift({ group: SETTING_INLINE_SEARCH_GROUP, virtual: true });
+  return groups;
 }
 
 function getSettingItemEntriesForGroup(group) {
-  if (isSettingFavoritesGroup(group)) return getFavoriteSettingEntries();
-  const profile = getSettingProfileByGroup(group);
-  if (profile) return getProfileSettingEntries(profile);
-  return (SETTINGS?.items_by_group?.[group] || []).map((item) => ({ group, item }));
+  if (group === SETTING_INLINE_SEARCH_GROUP) return getSettingInlineSearchResults().entries;
+  return getSettingDerivedModel().getItemEntriesForGroup(group);
+}
+
+function getSettingDetailEntries(group, name) {
+  if (group === SETTING_INLINE_SEARCH_GROUP) {
+    const entry = findSettingItemByName(name);
+    if (!entry) return [];
+    return entry.item.detail_parent ? [entry] : getSettingDerivedModel().getDetailEntries(entry.group, name);
+  }
+  return getSettingDerivedModel().getDetailEntries(group, name);
+}
+
+async function loadSettingPopularValues(force = false) {
+  return settingAuxState.popular.load(force);
+}
+
+function getSettingPopularValue(name) {
+  return settingAuxState.popular.getValue(name);
 }
 
 async function loadSettingFavorites(force = false) {
-  if (!force && settingFavoritesState.loaded) return settingFavoritesState.names;
-  if (!force && settingFavoritesState.loadPromise) return settingFavoritesState.loadPromise;
-
-  settingFavoritesState.loadPromise = getJson("/api/setting_favorites")
-    .then((payload) => {
-      settingFavoritesState.loaded = true;
-      settingFavoritesState.names = normalizeSettingFavoriteNames(payload?.favorites || []);
-      return settingFavoritesState.names;
-    })
-    .catch(() => {
-      settingFavoritesState.loaded = true;
-      settingFavoritesState.names = [];
-      return settingFavoritesState.names;
-    })
-    .finally(() => {
-      settingFavoritesState.loadPromise = null;
-    });
-
-  return settingFavoritesState.loadPromise;
+  return settingAuxState.favorites.load(force);
 }
 
 function invalidateSettingFavoriteRenderState() {
-  settingGroupValueCache.delete(SETTING_FAVORITES_GROUP);
-  settingGroupValuePromises.delete(SETTING_FAVORITES_GROUP);
+  settingValueRepository.invalidateGroup(SETTING_FAVORITES_GROUP);
   const itemsBox = document.getElementById("items");
   if (itemsBox?.dataset.renderedGroup === SETTING_FAVORITES_GROUP) {
     delete itemsBox.dataset.renderedGroup;
@@ -273,43 +193,47 @@ function renderSettingFavoriteMark(name) {
   `;
 }
 
-function updateSettingFavoriteRowMarks(root = document.getElementById("items")) {
-  if (!root) return;
-  root.querySelectorAll(".setting[data-setting-name]").forEach((row) => {
-    const active = isSettingFavorite(row.dataset.settingName);
-    row.classList.toggle("is-favorite", active);
-    const mark = row.querySelector(".setting-favorite-mark");
-    if (mark) mark.classList.toggle("is-active", active);
+function updateSettingFavoriteRowMarks(root = null) {
+  const roots = root
+    ? [root]
+    : [document.getElementById("items"), document.getElementById("settingInlineSearchResults")];
+  roots.forEach((box) => {
+    if (!box) return;
+    box.querySelectorAll(".setting[data-setting-name]").forEach((row) => {
+      const active = isSettingFavorite(row.dataset.settingName);
+      row.classList.toggle("is-favorite", active);
+      const mark = row.querySelector(".setting-favorite-mark");
+      if (mark) mark.classList.toggle("is-active", active);
+    });
   });
 }
 
 function refreshSettingFavoriteChrome(options = {}) {
   const animateGroups = options.animateGroups === true;
   renderGroups({ animateGroups });
-  renderSettingSubnav();
   syncSettingGroupChrome(CURRENT_GROUP);
   updateSettingFavoriteRowMarks();
 }
 
 async function persistSettingFavorites(nextNames) {
+  const normalized = settingAuxState.favorites.normalize(nextNames);
   const payload = await postJson("/api/setting_favorites", {
-    favorites: normalizeSettingFavoriteNames(nextNames),
+    favorites: normalized,
   });
-  settingFavoritesState.names = normalizeSettingFavoriteNames(payload?.favorites || nextNames);
-  return settingFavoritesState.names;
+  return settingAuxState.favorites.replace(payload?.favorites || normalized);
 }
 
 async function toggleSettingFavorite(name) {
   const cleanName = String(name || "").trim();
   if (!cleanName || !findSettingItemByName(cleanName)) return;
 
-  const previous = settingFavoritesState.names.slice();
+  const previous = settingAuxState.favorites.get().slice();
   const exists = previous.includes(cleanName);
   const next = exists
     ? previous.filter((entry) => entry !== cleanName)
     : [...previous, cleanName];
 
-  settingFavoritesState.names = normalizeSettingFavoriteNames(next);
+  settingAuxState.favorites.replace(next);
   invalidateSettingFavoriteRenderState();
   refreshSettingFavoriteChrome({ animateGroups: false });
 
@@ -331,7 +255,7 @@ async function toggleSettingFavorite(name) {
       ? getUIText("setting_favorite_removed", "Removed from favorites")
       : getUIText("setting_favorite_added", "Added to favorites"));
   } catch (e) {
-    settingFavoritesState.names = previous;
+    settingAuxState.favorites.replace(previous);
     invalidateSettingFavoriteRenderState();
     refreshSettingFavoriteChrome({ animateGroups: false });
     if (isSettingFavoritesGroup(CURRENT_GROUP)) {
@@ -342,6 +266,12 @@ async function toggleSettingFavorite(name) {
 }
 
 function getSettingGroupParamNames(group) {
+  if (group === SETTING_INLINE_SEARCH_GROUP) {
+    const entries = CURRENT_SETTING_DETAIL
+      ? getSettingDetailEntries(group, CURRENT_SETTING_DETAIL)
+      : getSettingItemEntriesForGroup(group);
+    return entries.map((entry) => entry.item.name);
+  }
   if (isSettingFavoritesGroup(group)) return getValidSettingFavoriteNames();
   const profile = getSettingProfileByGroup(group);
   if (profile) return getProfileSettingEntries(profile).map((entry) => entry.item.name).filter(Boolean);
@@ -350,28 +280,12 @@ function getSettingGroupParamNames(group) {
 }
 
 function cacheSettingValue(name, value, group = null) {
-  if (!name) return;
-  const loadedAt = Date.now();
-  settingValueCache.set(name, { value, loadedAt });
-  if (!group) return;
-  const cachedGroup = settingGroupValueCache.get(group);
-  if (!cachedGroup) return;
-  cachedGroup.values[name] = value;
-  cachedGroup.loadedAt = loadedAt;
+  settingValueRepository.setValue(name, value, group);
 }
 
-function primeSettingGroupValueCache(group, values) {
-  if (!group) return;
-  const loadedAt = Date.now();
-  const snapshot = { values: { ...(values || {}) }, loadedAt };
-  settingGroupValueCache.set(group, snapshot);
-  Object.entries(snapshot.values).forEach(([name, value]) => {
-    settingValueCache.set(name, { value, loadedAt });
-  });
-}
-
-function applyRestoredSettingValuesToRenderedItems(values) {
+function applyRestoredSettingValuesToRenderedItems(values, options = {}) {
   if (!values || typeof values !== "object") return false;
+  const animate = options.animate !== false;
   let updated = false;
   document.querySelectorAll(".setting[data-setting-name]").forEach((row) => {
     const name = row.dataset.settingName;
@@ -379,8 +293,10 @@ function applyRestoredSettingValuesToRenderedItems(values) {
     const valueButton = row.querySelector(".val");
     if (!valueButton) return;
     syncSettingControlState(row, values[name]);
-    row.classList.add("is-restored-live");
-    window.setTimeout(() => row.classList.remove("is-restored-live"), 900);
+    if (animate) {
+      row.classList.add("is-restored-live");
+      window.setTimeout(() => row.classList.remove("is-restored-live"), 900);
+    }
     updated = true;
   });
   return updated;
@@ -390,252 +306,202 @@ async function fetchSettingGroupValues(group, options = {}) {
   if (!group) return {};
   const profile = getSettingProfileByGroup(group);
   if (profile) return { ...(profile.values || {}) };
-  const force = options.force === true;
-  const ttlMs = Number.isFinite(options.ttlMs) ? options.ttlMs : SETTING_VALUES_TTL_MS;
   const names = getSettingGroupParamNames(group);
-  if (!names.length) {
-    primeSettingGroupValueCache(group, {});
-    return {};
+  const loadOptions = {
+    names,
+    force: options.force === true,
+    ttlMs: Number.isFinite(options.ttlMs) ? options.ttlMs : SETTING_VALUES_TTL_MS,
+    fetchMissing: bulkGet,
+  };
+  const cached = options.force !== true
+    ? settingValueRepository.peekValues?.(names)
+    : null;
+  if (cached?.complete) {
+    settingValueRepository.loadGroup(group, loadOptions).then((freshValues) => {
+      if (CURRENT_GROUP === group && isCarrotSettingTabActive()) {
+        const latest = settingValueRepository.peekValues?.(names);
+        applyRestoredSettingValuesToRenderedItems(
+          latest?.complete ? latest.values : freshValues,
+          { animate: false },
+        );
+      }
+    }).catch(() => {});
+    return { ...cached.values };
   }
+  return settingValueRepository.loadGroup(group, loadOptions);
+}
 
-  const cachedGroup = settingGroupValueCache.get(group);
-  if (!force && cachedGroup && hasFreshPageData(cachedGroup.loadedAt, ttlMs)) {
-    return { ...cachedGroup.values };
+function commitSettingsCatalog(catalog, snapshot = null) {
+  if (!catalog || typeof catalog !== "object") return null;
+  const prepared = settingCatalogState.commit(catalog, snapshot);
+  if (prepared.changed || SETTINGS !== prepared.catalog) {
+    SETTINGS = prepared.catalog;
+    UNIT_CYCLE = SETTINGS.unit_cycle || UNIT_CYCLE;
+    settingValueRepository.clear();
+    rebuildSettingSearchEntries();
   }
-
-  if (!force && settingGroupValuePromises.has(group)) {
-    return settingGroupValuePromises.get(group);
-  }
-
-  const assembledValues = {};
-  const missingNames = [];
-  names.forEach((name) => {
-    const cachedValue = settingValueCache.get(name);
-    if (!force && cachedValue && hasFreshPageData(cachedValue.loadedAt, ttlMs)) {
-      assembledValues[name] = cachedValue.value;
-    } else {
-      missingNames.push(name);
-    }
+  settingValueRepository.applyValues({
+    ...(snapshot?.values || {}),
+    ...(snapshot?.device_values || {}),
   });
-
-  if (!missingNames.length) {
-    primeSettingGroupValueCache(group, assembledValues);
-    return assembledValues;
-  }
-
-  const loadPromise = (async () => {
-    const fetchedValues = await bulkGet(missingNames);
-    const nextValues = { ...assembledValues, ...(fetchedValues || {}) };
-    primeSettingGroupValueCache(group, nextValues);
-    return { ...nextValues };
-  })().finally(() => {
-    settingGroupValuePromises.delete(group);
-  });
-
-  settingGroupValuePromises.set(group, loadPromise);
-  return loadPromise;
+  return SETTINGS;
 }
 
-async function warmupSettingGroupValues() {
-  if (!SETTINGS?.groups?.length) return;
-  const groups = SETTINGS.groups
-    .map((entry) => entry.group)
-    .filter(Boolean)
-    .filter((group) => group !== CURRENT_GROUP);
+const settingEntryController = settingEntryRuntime.createController({
+  snapshotStore: carrotSettingsRuntime.store,
+  getPreparedCatalog: () => SETTINGS,
+  loadLegacyCatalog: () => getJson("/api/settings"),
+  loadLegacyAuxiliary: (force) => Promise.allSettled([
+    loadSettingFavorites(force),
+    loadSettingProfiles(force),
+    loadSettingPopularValues(force),
+  ]),
+  commitCatalog: commitSettingsCatalog,
+});
 
-  for (const group of groups) {
-    try {
-      await fetchSettingGroupValues(group, { ttlMs: SETTING_VALUES_TTL_MS });
-    } catch {}
-    await new Promise((resolve) => window.setTimeout(resolve, 24));
-  }
-}
+function scheduleSettingInitialLoadingState() {
+  if (SETTINGS || settingInitialLoadingTimer) return;
+  settingInitialLoadingTimer = window.setTimeout(() => {
+    settingInitialLoadingTimer = null;
+    if (SETTINGS || CURRENT_PAGE !== "setting") return;
 
-function scheduleSettingGroupValueWarmup(delay = 220) {
-  if (!SETTINGS?.groups?.length || settingValueWarmupTimer || settingValueWarmupPromise) return;
-  settingValueWarmupTimer = window.setTimeout(() => {
-    settingValueWarmupTimer = null;
-    requestIdleTask(() => {
-      settingValueWarmupPromise = warmupSettingGroupValues()
-        .catch(() => {})
-        .finally(() => {
-          settingValueWarmupPromise = null;
-        });
-    }, 1200);
-  }, Math.max(0, delay));
-}
+    const list = document.getElementById("groupList");
+    const page = document.getElementById("pageSetting");
+    if (!list || list.childElementCount) return;
 
-function isMissingCarSelectionLabel(label) {
-  const text = String(label || "").trim();
-  if (!text || text === "-") return true;
-  return text.toLowerCase().includes("mock");
-}
-
-function isMissingCarSelectionValues(values) {
-  const selected = String(values?.CarSelected3 || "").trim();
-  if (!selected) return true;
-  const carName = String(values?.CarName || "").trim();
-  return isMissingCarSelectionLabel(selected) || (carName && carName.toLowerCase().includes("mock"));
-}
-
-function highlightSettingCarEntry() {
-  if (!settingCarRow) return;
-  settingCarRow.scrollIntoView({ behavior: "smooth", block: "center" });
-  try {
-    settingCarRow.focus({ preventScroll: true });
-  } catch {
-    settingCarRow.focus();
-  }
-  settingCarRow.classList.remove("is-attention");
-  void settingCarRow.offsetWidth;
-  settingCarRow.classList.add("is-attention");
-  window.setTimeout(() => {
-    settingCarRow.classList.remove("is-attention");
-  }, 3600);
-}
-
-async function promptMissingCurrentCarSelection(values = null) {
-  if (currentCarPromptActive) return false;
-  try {
-    if (sessionStorage.getItem(CURRENT_CAR_PROMPT_SESSION_KEY) === "1") return false;
-  } catch {}
-
-  let snapshot = values;
-  if (!snapshot) {
-    try {
-      snapshot = await bulkGet(["CarSelected3", "CarName"]);
-    } catch {
-      return false;
+    const fragment = document.createDocumentFragment();
+    for (let index = 0; index < SETTING_INITIAL_SKELETON_ROWS; index += 1) {
+      const row = document.createElement("div");
+      row.className = "setting-group-skeleton";
+      row.setAttribute("aria-hidden", "true");
+      const line = document.createElement("span");
+      line.className = "setting-group-skeleton__line";
+      row.appendChild(line);
+      fragment.appendChild(row);
     }
-  }
-
-  if (!isMissingCarSelectionValues(snapshot)) return false;
-
-  currentCarPromptActive = true;
-  try {
-    sessionStorage.setItem(CURRENT_CAR_PROMPT_SESSION_KEY, "1");
-  } catch {}
-
-  try {
-    await appAlert(getUIText("missing_car_select", "No car is selected.\nPlease select a car in settings first."), {
-      title: getUIText("car_select", "Car Select"),
-    });
-
-    if (typeof showPage === "function") {
-      showPage("setting", true, typeof getSwipeTransition === "function" ? getSwipeTransition(CURRENT_PAGE, "setting") : null);
-    }
-    if (typeof showSettingScreen === "function") {
-      CURRENT_GROUP = null;
-      showSettingScreen("groups", false);
-    }
-    window.setTimeout(highlightSettingCarEntry, 260);
-  } finally {
-    currentCarPromptActive = false;
-  }
-  return true;
+    list.dataset.settingsLoading = "true";
+    list.appendChild(fragment);
+    page?.setAttribute("aria-busy", "true");
+  }, SETTING_INITIAL_SKELETON_DELAY_MS);
 }
-async function loadSettings(options = {}) {
-  const background = options.background === true;
-  const force = options.force === true;
+
+function clearSettingInitialLoadingState() {
+  if (settingInitialLoadingTimer) {
+    window.clearTimeout(settingInitialLoadingTimer);
+    settingInitialLoadingTimer = null;
+  }
+
+  const list = document.getElementById("groupList");
+  if (list?.dataset.settingsLoading === "true") {
+    list.replaceChildren();
+    delete list.dataset.settingsLoading;
+  }
+  document.getElementById("pageSetting")?.removeAttribute("aria-busy");
+}
+
+async function presentSettingsEntry(catalog, options = {}) {
+  const reusePreparedData = options.reusePreparedData === true;
+  const animateOnEnter = options.animateOnEnter === true;
   const meta = document.getElementById("settingsMeta");
 
-  if (SETTINGS && !force) {
-    await loadSettingFavorites();
-    await loadSettingProfiles();
-    renderGroups({ animateGroups: false });
-    renderSettingSubnav();
-    syncSettingSearchFabState();
-    if (!background && CURRENT_PAGE === "setting" && typeof syncSettingViewportLayout === "function") {
-      await syncSettingViewportLayout({ animateChrome: false, animateItems: false });
-    }
-    return SETTINGS;
+  if (meta) {
+    meta.textContent = `path: ${catalog.path} | has_params: ${catalog.has_params} | type_api: ${catalog.has_param_type}`;
+    meta.hidden = !DEBUG_UI;
+  }
+  if (!DEBUG_UI) {
+    const groupMeta = document.getElementById("groupMeta");
+    if (groupMeta) groupMeta.style.display = "none";
+    const carMeta = document.getElementById("carMeta");
+    if (carMeta) carMeta.style.display = "none";
   }
 
-  if (!force && settingsLoadPromise) return settingsLoadPromise;
-  if (!background && meta) meta.textContent = getUIText("loading", "Loading...");
+  clearSettingInitialLoadingState();
+  rebuildSettingSearchEntries();
+  syncSettingSearchFabState();
 
-  settingsLoadPromise = (async () => {
-    const j = await getJson("/api/settings");
-
-    normalizeSettingCategories(j);
-    SETTINGS = j;
-    UNIT_CYCLE = j.unit_cycle || UNIT_CYCLE;
-    settingValueCache.clear();
-    settingGroupValueCache.clear();
-    settingGroupValuePromises.clear();
-    await loadSettingFavorites(force);
-    await loadSettingProfiles(force);
-    rebuildSettingSearchEntries();
-
-    if (meta) {
-      meta.textContent = `path: ${j.path} | has_params: ${j.has_params} | type_api: ${j.has_param_type}`;
-      if (!DEBUG_UI) {
-        meta.style.display = "none";
-      }
-    }
-
-    if (!DEBUG_UI) {
-      const gm = document.getElementById("groupMeta");
-      if (gm) gm.style.display = "none";
-      const cm = document.getElementById("carMeta");
-      if (cm) cm.style.display = "none";
-    }
-
-    renderGroups();
-    renderSettingSubnav();
-    syncSettingSearchFabState();
-    scheduleSettingGroupValueWarmup(260);
-
-    if (!background || CURRENT_PAGE === "setting") {
-      CURRENT_GROUP = null;
-      if (isCompactLandscapeMode()) {
-        const initialGroup = getLandscapeDefaultSettingGroup();
-        if (initialGroup) await activateSettingGroup(initialGroup, false);
-        else showSettingScreen("groups", false);
-      } else {
-        showSettingScreen("groups", false);
-      }
-      if (settingSearchPanel && !settingSearchPanel.hidden) {
-        renderSettingSearchResults(settingSearchInput?.value || "");
-      }
-    }
-
-    return SETTINGS;
-  })().catch((e) => {
-    settingSearchEntries = [];
-    if (!background && meta) meta.textContent = "Failed: " + (e?.message || "unknown");
-    throw e;
-  }).finally(() => {
-    settingsLoadPromise = null;
+  if (CURRENT_GROUP && CURRENT_GROUP !== SETTING_INLINE_SEARCH_GROUP && !getSettingDerivedModel().getGroupMeta(CURRENT_GROUP)) {
+    CURRENT_GROUP = null;
+    CURRENT_SETTING_DETAIL = null;
+  }
+  const animateLayout = animateOnEnter || !reusePreparedData;
+  await syncSettingViewportLayout({
+    animateChrome: animateLayout,
+    animateItems: animateLayout,
   });
+  if (settingSearchPanelView.isOpen()) {
+    settingSearchPanelView.render();
+  }
 
-  return settingsLoadPromise;
+  if (reusePreparedData) {
+    // Popular values are already available from the snapshot. Refresh them
+    // after the re-entry paint and retain the prepared values on failure.
+    loadSettingPopularValues(true).catch(() => {});
+  }
+  return catalog;
+}
+
+function loadSettings(options = {}) {
+  if (settingsEntryViewPromise) return settingsEntryViewPromise;
+  const force = options.force === true;
+  const animateOnEnter = options.animateOnEnter === true;
+  const reusePreparedData = Boolean(SETTINGS) && !force;
+  if (!reusePreparedData) scheduleSettingInitialLoadingState();
+
+  const task = settingEntryController.prepare({ force })
+    .then(({ catalog }) => presentSettingsEntry(catalog, {
+      reusePreparedData,
+      animateOnEnter,
+    }))
+    .catch((e) => {
+      const meta = document.getElementById("settingsMeta");
+      settingSearchEntries = [];
+      clearSettingInitialLoadingState();
+      if (meta) {
+        meta.textContent = "Failed: " + (e?.message || "unknown");
+        meta.hidden = false;
+      }
+      throw e;
+    });
+
+  const tracked = task.finally(() => {
+    if (settingsEntryViewPromise === tracked) settingsEntryViewPromise = null;
+  });
+  settingsEntryViewPromise = tracked;
+  return tracked;
 }
 
 let settingOverflowSyncRaf = 0;
 let settingOverflowSyncTimer = 0;
 let settingOverflowResizeObserver = null;
 
-function measureSettingGroupButtonOverflow(button) {
-  if (!button) return;
-  const labelEl = button.querySelector(".setting-group-label");
-  if (!labelEl) return;
-  const buttonWidth = button.clientWidth || 0;
-  if (buttonWidth <= 0) return;
-  const shift = Math.min(0, buttonWidth - labelEl.scrollWidth - 8);
-  button.style.setProperty("--setting-label-shift", `${shift}px`);
-  button.classList.toggle("is-overflowing", shift < 0);
-}
-
 function syncSettingGroupLabelOverflow(root = document) {
   const scope = root && typeof root.querySelectorAll === "function" ? root : document;
+  let buttons;
   if (scope.matches?.("#groupList .groupBtn, #deviceGroupList .groupBtn")) {
-    measureSettingGroupButtonOverflow(scope);
+    buttons = [scope];
+  } else {
+    const selector = (scope.id === "groupList" || scope.id === "deviceGroupList")
+      ? ".groupBtn"
+      : "#groupList .groupBtn, #deviceGroupList .groupBtn";
+    buttons = Array.from(scope.querySelectorAll(selector));
   }
-  const selector = (scope.id === "groupList" || scope.id === "deviceGroupList")
-    ? ".groupBtn"
-    : "#groupList .groupBtn, #deviceGroupList .groupBtn";
-  scope.querySelectorAll(selector).forEach(measureSettingGroupButtonOverflow);
+  if (!buttons.length) return;
+
+  // Read every button's geometry first, then apply all writes, so a full group
+  // list settles in one reflow instead of one reflow per button (read/write
+  // interleaving previously thrashed layout ~18 times).
+  const writes = [];
+  for (const button of buttons) {
+    const labelEl = button.querySelector(".setting-group-label");
+    if (!labelEl) continue;
+    const buttonWidth = button.clientWidth || 0;
+    if (buttonWidth <= 0) continue;
+    writes.push([button, Math.min(0, buttonWidth - labelEl.scrollWidth - 8)]);
+  }
+  for (const [button, shift] of writes) {
+    button.style.setProperty("--setting-label-shift", `${shift}px`);
+    button.classList.toggle("is-overflowing", shift < 0);
+  }
 }
 
 function syncSettingOverflow(root = document) {
@@ -687,154 +553,244 @@ function initSettingOverflowObservers() {
 function renderGroups(options = {}) {
   const box = document.getElementById("groupList");
   const animateGroups = options.animateGroups !== false;
-  const groups = getSettingGroupsForDisplay();
-  const signature = groups.map((g) => isSettingAnyDivider(g) ? `div:${g.label || ""}` : `${g.group}:${g.count ?? ""}:${g.label || ""}`).join("|");
-
-  function setGroupButtonLabel(button, label, count) {
-    const text = Number.isFinite(Number(count)) ? `${label} (${count})` : label;
-    button.title = text;
-    button.innerHTML = `<span class="setting-group-label">${escapeHtml(text)}</span>`;
-    requestAnimationFrame(() => measureSettingGroupButtonOverflow(button));
-  }
-
-  if (!animateGroups && box.dataset.groupsSignature === signature && box.children.length === groups.length) {
-    Array.from(box.children).forEach((button, index) => {
-      const g = groups[index];
-      if (isSettingAnyDivider(g)) {
-        button.className = isSettingCategoryDivider(g) ? "setting-profile-divider setting-category-divider" : "setting-profile-divider";
-        button.innerHTML = `<span></span><strong>${escapeHtml(g.label || getSettingProfilesLabel())}</strong><span></span>`;
-        button.removeAttribute("data-group");
-        button.onclick = null;
-        return;
-      }
-      const label = getSettingGroupLabel(g.group);
-      button.className = "btn groupBtn";
-      if (isSettingFavoritesGroup(g.group)) button.classList.add("groupBtn--favorites");
-      if (isSettingProfileGroup(g.group)) button.classList.add("groupBtn--profile");
-      if (g.group === CURRENT_GROUP) button.classList.add("active");
-      button.dataset.group = g.group;
-      setGroupButtonLabel(button, label, g.count);
-      button.onclick = () => selectGroup(g.group);
+  if (!box) return;
+  if (box.dataset.settingGroupSelectionBound !== "1") {
+    box.dataset.settingGroupSelectionBound = "1";
+    box.addEventListener("click", (event) => {
+      const button = event.target.closest("button[data-group]");
+      if (!button || !box.contains(button)) return;
+      selectGroup(button.dataset.group);
     });
-    scheduleSettingOverflowSync(box);
-    return;
   }
 
-  box.innerHTML = "";
-  box.dataset.groupsSignature = signature;
-
-  groups.forEach(g => {
-    if (isSettingAnyDivider(g)) {
-      const divider = document.createElement("div");
-      const base = animateGroups ? "setting-profile-divider ui-stagger-item" : "setting-profile-divider";
-      divider.className = isSettingCategoryDivider(g) ? base + " setting-category-divider" : base;
-      if (animateGroups) divider.style.setProperty("--i", String(box.children.length));
-      divider.innerHTML = `<span></span><strong>${escapeHtml(g.label || getSettingProfilesLabel())}</strong><span></span>`;
-      box.appendChild(divider);
-      return;
-    }
-
-    const label = getSettingGroupLabel(g.group);
-
-    const b = document.createElement("button");
-    b.className = animateGroups ? "btn groupBtn ui-stagger-item" : "btn groupBtn";
-    if (isSettingFavoritesGroup(g.group)) b.classList.add("groupBtn--favorites");
-    if (isSettingProfileGroup(g.group)) b.classList.add("groupBtn--profile");
-    if (animateGroups) b.style.setProperty("--i", String(box.children.length));
-    if (g.group === CURRENT_GROUP) b.classList.add("active");
-    b.dataset.group = g.group;
-    setGroupButtonLabel(b, label, g.count);
-    b.onclick = () => selectGroup(g.group);
-    box.appendChild(b);
+  const plan = settingViewRuntime.createGroupPlan({
+    groups: getSettingGroupsForDisplay(),
+    currentGroup: CURRENT_GROUP,
+    ids: settingDerivedRuntime.ids,
+    profilesLabel: getSettingProfilesLabel(),
+    getGroupLabel: getSettingGroupLabel,
   });
+  const restoreSearchFocus = settingInlineSearchView.isFocused();
+  settingViewRuntime.renderGroupList(box, plan, { animate: animateGroups });
+  decorateSettingGroupList(box);
+  mountSettingInlineSearch();
+  if (restoreSearchFocus) settingInlineSearchView.focus();
   scheduleSettingOverflowSync(box);
 }
 
-function getSettingGroupMeta(group) {
-  if (isSettingFavoritesGroup(group)) {
-    return {
-      group,
-      egroup: "Favorites",
-      count: getFavoriteSettingEntries().length,
-      virtual: true,
-    };
-  }
-  const profile = getSettingProfileByGroup(group);
-  if (profile) {
-    return {
-      group,
-      egroup: profile.name,
-      count: getProfileSettingEntries(profile).length,
-      profile,
-      virtual: true,
-    };
-  }
-  const groups = SETTINGS?.groups || [];
-  return groups.find((entry) => entry.group === group) || null;
-}
-
 function getSettingGroupLabel(group) {
-  if (isSettingFavoritesGroup(group)) return getSettingFavoritesLabel();
-  const profile = getSettingProfileByGroup(group);
-  if (profile) return profile.name;
-  const meta = getSettingGroupMeta(group);
-  if (!meta) return group;
-  if (meta.ko || meta.en || meta.zh) return settingNodeLabel(meta);
-  if (LANG === "zh") return meta.cgroup || meta.egroup || meta.group;
-  if (LANG === "ko") return meta.group || meta.egroup || group;
-  return meta.egroup || meta.group || group;
+  if (group === SETTING_INLINE_SEARCH_GROUP) return getUIText("setting_search_results", "Search results");
+  return getSettingDerivedModel().getGroupLabel(group);
 }
 
-function getSettingItemContextLabel(group, item) {
-  const groupLabel = getSettingGroupLabel(group);
-  const sectionLabel = item?.__section ? settingNodeLabel(item.__section) : "";
-  if (!sectionLabel || sectionLabel === groupLabel) return groupLabel;
-  return `${groupLabel} > ${sectionLabel}`;
+function getSettingInlineSearchResults() {
+  return getSettingDerivedModel().searchItemEntries(settingInlineSearchQuery);
 }
 
-const SETTING_CONTROL_OVERRIDES = {
-  ShowPathMode: { kind: "select" },
-  ShowPathColor: { kind: "select" },
-  ShowPathColorCruiseOff: { kind: "select" },
-  ShowPathModeLane: { kind: "select" },
-  ShowPathColorLane: { kind: "select" },
-  ShowPlotMode: { kind: "select" },
-  ClusterHudScreenMode: { kind: "select" },
-  ClusterHudRadarInfo: { kind: "select" },
-};
-
-// Settings that step in decimals (VehicleCenterToFrontRatio: unit 0.01); 0 for the usual whole-number settings.
-function getSettingDecimalUnit(p) {
-  const unit = Number(p?.unit);
-  return Number.isFinite(unit) && unit > 0 && unit < 1 ? unit : 0;
+function getSettingInlineSearchCountLabel() {
+  const { entries, total } = getSettingInlineSearchResults();
+  return getUIText("setting_inline_search_count", "Showing {shown} of {total}")
+    .replace("{shown}", String(entries.length)).replace("{total}", String(total));
 }
 
-function getSettingDecimalPlaces(p) {
-  const unit = getSettingDecimalUnit(p);
-  if (!unit) return 0;
-  const decimals = Number(p?.display_decimals);
-  if (Number.isInteger(decimals) && decimals > 0 && decimals <= 6) return decimals;
-  return Math.min(6, Math.max(1, Math.ceil(-Math.log10(unit) - 1e-9)));
+function mountSettingInlineSearch(screen = null) {
+  // The field always stays in the group-list slot: on phones the results render
+  // below it in place (#settingInlineSearchResults), so while typing it must
+  // never be reparented — moving a focused input drops the mobile keyboard.
+  const slot = document.querySelector(".setting-inline-search-slot");
+  if (!slot) return;
+  settingInlineSearchView.mount(slot, null);
+  settingInlineSearchView.refresh();
 }
+
+// In-place search surface for the single-column layouts. The wide (split)
+// layout keeps the results in the items pane, so everything below is a no-op
+// there.
+function getSettingInlineSearchResultsBox() {
+  let box = document.getElementById("settingInlineSearchResults");
+  if (box) return box;
+  const anchor = document.getElementById("groupList");
+  if (!anchor || !anchor.parentElement) return null;
+  box = document.createElement("div");
+  box.id = "settingInlineSearchResults";
+  box.className = "setting-inline-search-results";
+  anchor.insertAdjacentElement("afterend", box);
+  // Result rows reuse the item interactions; the earlier binding ran before
+  // this box existed, so bind it now.
+  bindSettingFavoriteLongPress();
+  bindSettingMarqueeDrag();
+  return box;
+}
+
+function isSettingInlineSearchSurfaceActive() {
+  if (isCompactLandscapeMode()) return isSettingItemsScreenActive();
+  const content = document.getElementById("carrotTabContent");
+  return Boolean(
+    content?.classList.contains("is-inline-search")
+    && screenGroups
+    && screenGroups.style.display !== "none"
+    && !screenGroups.classList.contains("hidden"),
+  );
+}
+
+function hasRenderedInlineSearchResults() {
+  const box = document.getElementById("settingInlineSearchResults");
+  if (!box) return false;
+  if (box.dataset.renderedSearchQuery !== settingInlineSearchQuery) return false;
+  return box.dataset.renderedGroup === SETTING_INLINE_SEARCH_GROUP
+    && !box.dataset.renderedDetail
+    && box.childElementCount > 0;
+}
+
+// Generic renders (params restored, live sync) must follow the surface that is
+// actually showing the search group; null keeps the default items screen.
+function getSettingItemRenderContainer(group = CURRENT_GROUP) {
+  if (group !== SETTING_INLINE_SEARCH_GROUP || isCompactLandscapeMode()) return null;
+  return isSettingInlineSearchSurfaceActive() ? document.getElementById("settingInlineSearchResults") : null;
+}
+
+async function showSettingInlineSearchResultsInGroups(options = {}) {
+  if (isCompactLandscapeMode()) return false;
+  const content = document.getElementById("carrotTabContent");
+  const box = getSettingInlineSearchResultsBox();
+  if (!content || !box) return false;
+  const entering = !content.classList.contains("is-inline-search");
+  CURRENT_GROUP = SETTING_INLINE_SEARCH_GROUP;
+  CURRENT_SETTING_DETAIL = null;
+  content.classList.add("is-inline-search");
+  if (isSettingItemsScreenActive()) {
+    // Back from a search-result detail: the results live on the group screen,
+    // one level below the items screen.
+    if (options.animate === false) {
+      settleSettingScreenVisibility("groups");
+    } else {
+      showSettingScreen("groups", false);
+    }
+    history.replaceState({
+      page: "setting",
+      screen: "items",
+      group: SETTING_INLINE_SEARCH_GROUP,
+      inlineSearchQuery: settingInlineSearchQuery,
+    }, "");
+    requestAnimationFrame(() => setSettingItemsScrollTop(getSavedSettingScrollPosition(SETTING_INLINE_SEARCH_GROUP)));
+  }
+  mountSettingInlineSearch();
+  if (!options.forceRender && hasRenderedInlineSearchResults()) {
+    scheduleSettingLiveRefresh(0);
+    return true;
+  }
+  if (entering) {
+    box.classList.remove("is-entering");
+    void box.offsetWidth;
+    box.classList.add("is-entering");
+  }
+  await renderItems(SETTING_INLINE_SEARCH_GROUP, {
+    container: box,
+    allowHidden: true,
+    animateItems: false,
+  });
+  return true;
+}
+
+function exitSettingInlineSearchSurface(options = {}) {
+  const content = document.getElementById("carrotTabContent");
+  content?.classList.remove("is-inline-search");
+  const box = document.getElementById("settingInlineSearchResults");
+  if (box) {
+    box.classList.remove("is-entering");
+    box.replaceChildren();
+    delete box.dataset.renderedGroup;
+    delete box.dataset.renderedDetail;
+    delete box.dataset.renderedSearchQuery;
+  }
+  if (options.keepFocus !== true) {
+    document.getElementById("settingInlineSearchInput")?.blur();
+  }
+  restoreSettingInlineSearch("");
+  settingInlineSearchPreviousGroup = null;
+}
+
+function restoreSettingInlineSearch(query = "") {
+  settingInlineSearchView.cancelPending();
+  settingInlineSearchQuery = String(query).trim();
+  settingInlineSearchView.setQuery(settingInlineSearchQuery);
+  settingValueRepository.invalidateGroup(SETTING_INLINE_SEARCH_GROUP);
+}
+
+async function applySettingInlineSearch(query = settingInlineSearchView.getQuery()) {
+  settingInlineSearchView.cancelPending();
+  if (!SETTINGS || CURRENT_PAGE !== "setting" || !isCarrotSettingTabActive()) return;
+  const nextQuery = String(query || "").trim();
+  if (nextQuery === settingInlineSearchQuery && CURRENT_GROUP === SETTING_INLINE_SEARCH_GROUP
+    && !CURRENT_SETTING_DETAIL && isSettingInlineSearchSurfaceActive()) return;
+  const wasSearching = CURRENT_GROUP === SETTING_INLINE_SEARCH_GROUP;
+  settingInlineSearchQuery = nextQuery;
+  // This virtual group's parameter set changes on each query and detail view.
+  settingValueRepository.invalidateGroup(SETTING_INLINE_SEARCH_GROUP);
+  ++settingRenderToken;
+
+  if (!nextQuery) {
+    if (wasSearching) {
+      const previous = getSettingDerivedModel().getGroupMeta(settingInlineSearchPreviousGroup)
+        ? settingInlineSearchPreviousGroup
+        : null;
+      exitSettingInlineSearchSurface({ keepFocus: true });
+      if (isCompactLandscapeMode()) {
+        const group = previous || SETTING_FAVORITES_GROUP;
+        await activateSettingGroup(group, false, { scrollMode: "restore", animateItems: false });
+      } else {
+        CURRENT_GROUP = previous;
+        renderGroups({ animateGroups: false });
+        history.replaceState({ page: "setting", screen: "groups" }, "");
+        requestAnimationFrame(() => setSettingItemsScrollTop(getSavedSettingScrollPosition(previous)));
+      }
+    }
+    mountSettingInlineSearch();
+    return;
+  }
+
+  if (!wasSearching) {
+    settingInlineSearchPreviousGroup = CURRENT_GROUP;
+    saveCurrentSettingScrollPosition();
+  }
+
+  if (!isCompactLandscapeMode()) {
+    if (!wasSearching) {
+      history.pushState({ page: "setting", screen: "items", group: SETTING_INLINE_SEARCH_GROUP }, "");
+    }
+    await showSettingInlineSearchResultsInGroups();
+    return;
+  }
+
+  // Wide (split) layout: the results own the right pane, as before.
+  CURRENT_GROUP = SETTING_INLINE_SEARCH_GROUP;
+  CURRENT_SETTING_DETAIL = null;
+  const restoreInputFocus = settingInlineSearchView.isFocused();
+  showSettingScreen("items", !wasSearching);
+  if (!wasSearching) renderGroups({ animateGroups: false });
+  mountSettingInlineSearch();
+  if (restoreInputFocus) settingInlineSearchView.focus();
+  history.replaceState({ page: "setting", screen: "items", group: CURRENT_GROUP, inlineSearchQuery: nextQuery }, "");
+  await renderItems(SETTING_INLINE_SEARCH_GROUP, { animateItems: false });
+}
+
+settingInlineSearchView.bind();
+
+// Control kinds a parameter may declare via its "control" field.
+const SETTING_CONTROL_KINDS = ["toggle", "segmented", "select", "slider"];
 
 function getSettingControlConfig(p) {
-  const override = SETTING_CONTROL_OVERRIDES[p?.name] || {};
+  // A parameter pins its control with a "control" field in
+  // carrot_settings.json; otherwise the kind is inferred from its range below.
+  const override = SETTING_CONTROL_KINDS.includes(p?.control) ? { kind: p.control } : {};
   const min = Number(p?.min);
   const max = Number(p?.max);
-  const unit = getSettingDecimalUnit(p) || Math.max(1, Number(p?.unit) || 1);
-  // Optional catalog list of the only allowed values ("values": [...]); none of the current settings uses it.
-  const values = Array.isArray(p?.values)
-    ? p.values.map(Number).filter((v) => Number.isInteger(v) && v >= min && v <= max)
-    : null;
-  const optionCount = values && values.length
-    ? values.length
-    : (Number.isFinite(min) && Number.isFinite(max) ? Math.floor(max - min + 1) : 0);
+  const unit = Number(p?.unit) > 0 ? Number(p.unit) : 1;
+  const optionCount = Number.isFinite(min) && Number.isFinite(max) ? Math.floor(max - min + 1) : 0;
   let kind = override.kind || "slider";
 
   if (!override.kind) {
-    if (values && values.length >= 2 && values.length <= 4) {
-      kind = "segmented";
-    } else if (min === 0 && max === 1) {
+    if (min === 0 && max === 1) {
       kind = "toggle";
     } else if (Number.isInteger(min) && Number.isInteger(max) && optionCount >= 2 && optionCount <= 4) {
       kind = "segmented";
@@ -845,62 +801,873 @@ function getSettingControlConfig(p) {
     }
   }
 
-  return { kind, min, max, unit, optionCount, values: values && values.length ? values : null };
+  return { kind, min, max, unit, optionCount };
+}
+
+const SETTING_DISPLAY_UNIT_TYPES = Object.freeze({
+  raw: "",
+  speedKph: "km/h",
+  distanceCm: "cm",
+  timeSec: "s",
+  timeMs: "ms",
+  timeMin: "min",
+  percent: "%",
+  degree: "deg",
+});
+
+
+function getSettingDisplayType(name) {
+  // The unit is declared by the parameter itself in carrot_settings.json, so
+  // adding a parameter no longer means editing a table in here as well.
+  const declared = findSettingItemByName(String(name || "").trim())?.item?.display_unit;
+  return declared && declared in SETTING_DISPLAY_UNIT_TYPES ? declared : "raw";
 }
 
 function getSettingDisplayUnit(name) {
-  if (!name) return "";
-  if (/Brightness|Volume/i.test(name)) return "%";
-  if (/Speed/i.test(name)) return "km/h";
-  if (/Dist|Distance|Offset/i.test(name)) return "cm";
-  return "";
+  return SETTING_DISPLAY_UNIT_TYPES[getSettingDisplayType(name)] || "";
+}
+
+// A parameter can name its choices with an "options" block in
+// carrot_settings.json: { ko: [...], en: [...], zh: [...] } indexed from min.
+// Without it the raw number is shown, which is the behaviour for most
+// parameters.
+function getDeclaredSettingOptionLabel(name, value) {
+  const item = findSettingItemByName(String(name || "").trim())?.item;
+  const options = item?.options;
+  if (!options) return null;
+
+  const language = LANG === "zh" ? "zh" : (LANG === "ko" ? "ko" : "en");
+  const labels = options[language] || options.en || options.ko;
+  if (!Array.isArray(labels)) return null;
+
+  const index = Number(value) - Number(item.min ?? 0);
+  return Number.isInteger(index) ? (labels[index] ?? null) : null;
 }
 
 function formatSettingDisplayValue(p, value) {
-  const def = getSettingDecimalUnit(p) ? p : (findSettingItemByName(p?.name)?.item || p);
-  const places = getSettingDecimalPlaces(def);
-  const numeric = Number(value);
-  if (places && value !== "" && value !== null && Number.isFinite(numeric)) {
-    // at least `places` decimals (0.70), more when the stored value has them (0.735)
-    const exact = String(Number(numeric.toFixed(6)));
-    const decimals = exact.includes(".") ? exact.split(".")[1].length : 0;
-    return numeric.toFixed(Math.max(places, Math.min(decimals, 6)));
+  if (p?.name === "SoundVolumeAdjust" && Number(value) === -1) {
+    return getUIText("automatic", "Automatic");
   }
-  const text = String(value);
+  if (String(p?.name || "") === "SoundLanguageSetting") {
+    return getSoundLanguageSettingOptionLabel(value);
+  }
+  const declaredOptionLabel = getDeclaredSettingOptionLabel(p?.name, value);
+  if (declaredOptionLabel !== null) return declaredOptionLabel;
+  const decimals = Number(p?.display_decimals ?? findSettingItemByName(String(p?.name || ""))?.item?.display_decimals);
+  const numeric = Number(value);
+  const text = Number.isInteger(decimals) && decimals > 0 && decimals <= 6 && Number.isFinite(numeric)
+    ? numeric.toLocaleString("en-US", { minimumFractionDigits: decimals, maximumFractionDigits: 6, useGrouping: false })
+    : String(value);
   const unit = getSettingDisplayUnit(p?.name);
   return unit ? `${text}${unit}` : text;
 }
 
-const SETTING_UNIT_STORAGE_KEY = "carrot.settingUnitIndex.v1";
-let settingUnitIndexStore = null;
-
-function getSettingUnitIndexStore() {
-  if (settingUnitIndexStore) return settingUnitIndexStore;
-  try {
-    settingUnitIndexStore = JSON.parse(localStorage.getItem(SETTING_UNIT_STORAGE_KEY) || "{}") || {};
-  } catch (_) {
-    settingUnitIndexStore = {};
+function formatSettingRangeMeta(p) {
+  if (String(p?.name || "") === "SoundLanguageSetting") {
+    return "";
   }
-  return settingUnitIndexStore;
+  if (p?.options && getDeclaredSettingOptionLabel(p.name, p.default) !== null) {
+    return `${getUIText("default_value", "Default")}: ${formatSettingDisplayValue(p, p.default)}`;
+  }
+  // One short line (user request 2026-11-26: "the values should be visible at a glance"), was min=…, max=…, default=…
+  return `${getUIText("setting_range", "Range")} ${formatSettingDisplayValue(p, p?.min)}~${formatSettingDisplayValue(p, p?.max)}`
+    + ` · ${getUIText("setting_default_short", "Default")} ${formatSettingDisplayValue(p, p?.default)}`;
+}
+
+// Settings list, third pass (user request 2026-11-26: "it still doesn't read at a glance", "ugly, looks like AI slop,
+// mind the UX"). A list row is a line of a spec sheet: the title on the left, the current value on the right, and
+// for a changed value its default under it. Nothing else: no description, key, range or per-row buttons. Tapping a
+// row opens the value sheet, which holds the row's own control (moved in while open), the range with its default,
+// the reset, the description and a link to the detail screen. Switches stay in the row.
+
+// Kept until the page reloads (not stored): a filter left on from an earlier visit would look like missing settings.
+let settingChangedOnly = false;
+
+function isSettingChangedOnly() {
+  return settingChangedOnly;
+}
+
+function syncSettingListToolbar(itemsBox) {
+  if (!itemsBox?.querySelector) return;
+  const all = itemsBox.querySelector(".setting-filter__count--all");
+  const changed = itemsBox.querySelector(".setting-filter__count--changed");
+  if (all) all.textContent = String(itemsBox.querySelectorAll(".setting.setting--row").length);
+  if (changed) changed.textContent = String(itemsBox.querySelectorAll(".setting.setting--row.is-changed").length);
+  if (itemsBox.id === "items") syncSettingItemsSubtitle(itemsBox);
+}
+
+function appendSettingListFilter(itemsBox) {
+  const bar = document.createElement("div");
+  bar.className = "setting-filter";
+  bar.setAttribute("role", "radiogroup");
+  bar.setAttribute("aria-label", getUIText("setting_list_view", "List view"));
+  itemsBox.dataset.settingList = "1";
+  itemsBox.dataset.changedEmpty = getUIText("setting_changed_none", "Everything here is at its default");
+  const options = [
+    { changedOnly: false, label: getUIText("setting_filter_all", "All"), countClass: "setting-filter__count--all" },
+    { changedOnly: true, label: getUIText("setting_filter_changed", "Changed"), countClass: "setting-filter__count--changed" },
+  ];
+  const buttons = options.map((option) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "setting-filter__option";
+    button.setAttribute("role", "radio");
+    const label = document.createElement("span");
+    label.textContent = option.label;
+    const count = document.createElement("span");
+    count.className = `setting-filter__count ${option.countClass}`;
+    button.append(label, count);
+    button.onclick = (event) => {
+      event.stopPropagation();
+      settingChangedOnly = option.changedOnly;
+      apply();
+    };
+    bar.appendChild(button);
+    return { button, option };
+  });
+  function apply() {
+    itemsBox.classList.toggle("setting-items--changed-only", settingChangedOnly);
+    buttons.forEach(({ button, option }) => {
+      const checked = option.changedOnly === settingChangedOnly;
+      button.setAttribute("aria-checked", checked ? "true" : "false");
+      button.tabIndex = checked ? 0 : -1;
+    });
+  }
+  bar.addEventListener("keydown", (event) => {
+    if (!["ArrowLeft", "ArrowRight"].includes(event.key)) return;
+    event.preventDefault();
+    settingChangedOnly = !settingChangedOnly;
+    apply();
+    buttons.find(({ option }) => option.changedOnly === settingChangedOnly)?.button.focus();
+  });
+  apply();
+  itemsBox.appendChild(bar);
+}
+
+function formatSettingRowValue(item, value) {
+  if (!item) return String(value ?? "");
+  if (String(item.name) === "SoundLanguageSetting" || getDeclaredSettingOptionLabel(item.name, value) !== null) {
+    return getSettingOptionLabel(item.name, value);
+  }
+  return formatSettingDisplayValue(item, value);
+}
+
+let settingSheetState = null;
+let settingSheetPopstateBound = false;
+
+function closeSettingSheet(options = {}) {
+  const state = settingSheetState;
+  if (!state) return;
+  settingSheetState = null;
+  state.restore();
+  document.removeEventListener("keydown", state.onKey, true);
+  state.backdrop.classList.remove("is-open");
+  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+  window.setTimeout(() => state.backdrop.remove(), reduced ? 0 : 200);
+  if (options.returnFocus !== false && state.row?.isConnected) state.row.focus({ preventScroll: true });
+}
+
+const SETTING_RULER_PX = 11;
+
+function trimSettingRulerNumber(value) {
+  return String(Number(Number(value).toFixed(6)));
+}
+
+// The ruler under a number: ticks one step apart, a longer tick and a label every fifth step, a dot on the default,
+// and the value under the fixed needle in the middle. Only the ticks around the value are drawn.
+function renderSettingSheetRuler(state, value) {
+  const ruler = state.ruler;
+  if (!ruler || ruler.hidden) return;
+  const item = state.item;
+  const step = settingSheetRulerStep(state);
+  const min = Number(item.min);
+  const max = Number(item.max);
+  const current = Number(value);
+  const ticks = ruler.querySelector(".setting-sheet__ticks");
+  if (!ticks || !Number.isFinite(current)) return;
+  const width = ruler.clientWidth || 360;
+  const half = Math.ceil(width / 2 / SETTING_RULER_PX) + 2;
+  const baseIndex = Math.round(current / step);
+  const offset = ((baseIndex * step - current) / step) * SETTING_RULER_PX;
+  const fragment = document.createDocumentFragment();
+  for (let k = -half; k <= half; k += 1) {
+    const index = baseIndex + k;
+    const at = Number((index * step).toFixed(6));
+    if ((Number.isFinite(min) && at < min - 1e-9) || (Number.isFinite(max) && at > max + 1e-9)) continue;
+    const left = `calc(50% + ${k * SETTING_RULER_PX + offset}px)`;
+    const tick = document.createElement("span");
+    const major = index % 5 === 0;
+    tick.className = major ? "setting-sheet__tick is-major" : "setting-sheet__tick";
+    tick.style.left = left;
+    fragment.appendChild(tick);
+    if (major) {
+      const label = document.createElement("span");
+      label.className = "setting-sheet__tick-label";
+      label.style.left = left;
+      label.textContent = trimSettingRulerNumber(at);
+      fragment.appendChild(label);
+    }
+  }
+  const fallback = Number(item.default);
+  if (Number.isFinite(fallback)) {
+    const left = ((fallback - current) / step) * SETTING_RULER_PX;
+    if (Math.abs(left) < width / 2) {
+      const dot = document.createElement("span");
+      dot.className = "setting-sheet__default-dot";
+      dot.style.left = `calc(50% + ${left}px)`;
+      fragment.appendChild(dot);
+    }
+  }
+  ticks.replaceChildren(fragment);
+}
+
+// The ruler ticks at the setting's own unit (5 for a value stepped in fives), so a drag lands on real values.
+function settingSheetRulerStep(state) {
+  const unit = Math.abs(Number(state.item?.unit) || 0);
+  return unit > 0 ? unit : (Math.abs(Number(state.getStep?.()) || 0) || 1);
+}
+
+function syncSettingSheet(row, value) {
+  const state = settingSheetState;
+  if (!state || state.row !== row) return;
+  const changed = row.classList.contains("is-changed");
+  state.sheet.classList.toggle("is-changed", changed);
+  if (state.reset) state.reset.hidden = !changed;
+  renderSettingSheetRuler(state, value);
+}
+
+function openSettingSheet(options) {
+  closeSettingSheet({ returnFocus: false });
+  const { row, item, title, kicker, descr, ctrl, unitBtn, controlKind, onReset, onDetail, getStep, commitValue } = options;
+  if (!settingSheetPopstateBound) {
+    // Back, another page or another group: the sheet belongs to the list it was opened from.
+    settingSheetPopstateBound = true;
+    window.addEventListener("popstate", () => closeSettingSheet({ returnFocus: false }));
+    window.addEventListener("carrot:pagechange", () => closeSettingSheet({ returnFocus: false }));
+  }
+  const backdrop = document.createElement("div");
+  backdrop.className = "setting-sheet-backdrop";
+  const sheet = document.createElement("section");
+  sheet.className = "setting-sheet";
+  sheet.tabIndex = -1;
+  sheet.setAttribute("role", "dialog");
+  sheet.setAttribute("aria-modal", "true");
+  sheet.setAttribute("aria-labelledby", "settingSheetTitle");
+  sheet.innerHTML = `
+    <div class="setting-sheet__grip" aria-hidden="true"></div>
+    <header class="setting-sheet__head">
+      <div class="setting-sheet__heading">
+        <div class="setting-sheet__kicker"></div>
+        <h2 class="setting-sheet__title" id="settingSheetTitle"></h2>
+      </div>
+      <button type="button" class="setting-sheet__close">
+        <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true">
+          <path d="M6 6l12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+        </svg>
+      </button>
+    </header>
+    <div class="setting-sheet__control"></div>
+    <div class="setting-sheet__meta"></div>
+    <div class="setting-sheet__ruler" hidden aria-hidden="true">
+      <div class="setting-sheet__ticks"></div>
+      <span class="setting-sheet__needle"></span>
+    </div>
+    <div class="setting-sheet__tools"></div>
+    <p class="setting-sheet__descr"></p>
+    <div class="setting-sheet__key"></div>
+    <div class="setting-sheet__acts"></div>
+  `;
+  sheet.querySelector(".setting-sheet__title").textContent = title;
+  const kickerNode = sheet.querySelector(".setting-sheet__kicker");
+  if (kicker && kicker !== title) kickerNode.textContent = kicker;
+  else kickerNode.remove();
+  sheet.querySelector(".setting-sheet__key").textContent = item.name;
+  const close = sheet.querySelector(".setting-sheet__close");
+  close.setAttribute("aria-label", getUIText("setting_sheet_close", "Close"));
+  close.onclick = () => closeSettingSheet();
+  const descrNode = sheet.querySelector(".setting-sheet__descr");
+  if (descr) descrNode.textContent = descr;
+  else descrNode.remove();
+  const acts = sheet.querySelector(".setting-sheet__acts");
+  const detail = document.createElement("button");
+  detail.type = "button";
+  detail.className = "setting-sheet__detail";
+  detail.textContent = getUIText("setting_sheet_detail", "History and guide");
+  detail.onclick = () => {
+    closeSettingSheet({ returnFocus: false });
+    onDetail();
+  };
+
+  // The row's own control moves in while the sheet is open, so its wiring (hold-to-repeat, choices, switch) and
+  // syncSettingControlState keep working unchanged.
+  const control = sheet.querySelector(".setting-sheet__control");
+  control.classList.add(`setting-sheet__control--${controlKind}`);
+  const labels = [...ctrl.querySelectorAll(".setting-segment")].map((button) => button.textContent.trim());
+  if (labels.length > 4 || labels.some((label) => label.length > 3)) control.classList.add("setting-sheet__control--list");
+  const home = ctrl.parentNode;
+  const homeNext = ctrl.nextSibling;
+  control.appendChild(ctrl);
+
+  let reset = null;
+  if (item.default !== undefined && item.default !== null) {
+    reset = document.createElement("button");
+    reset.type = "button";
+    reset.className = "setting-sheet__reset";
+    reset.textContent = getUIText("setting_sheet_reset", "Reset to default ({value})", {
+      value: formatSettingRowValue(item, item.default),
+    });
+    reset.onclick = () => onReset();
+    acts.appendChild(reset);
+  }
+  acts.appendChild(detail);
+
+  const tools = sheet.querySelector(".setting-sheet__tools");
+  const unitHome = null;
+  if (unitBtn && controlKind === "stepper" && Array.isArray(UNIT_CYCLE) && UNIT_CYCLE.length > 1) {
+    // How much one − / + press moves: 1, 5 or 10 (plus the current choice if it is another one).
+    const label = document.createElement("span");
+    label.className = "setting-sheet__tools-label";
+    label.textContent = getUIText("setting_sheet_step", "Step");
+    const chips = document.createElement("div");
+    chips.className = "setting-sheet__steps";
+    chips.setAttribute("role", "radiogroup");
+    chips.setAttribute("aria-label", label.textContent);
+    const current = getSettingUnitValue(item.name);
+    const values = [1, 5, 10].filter((v) => UNIT_CYCLE.includes(v));
+    if (!values.includes(current) && UNIT_CYCLE.includes(current)) values.push(current);
+    values.sort((a, b) => a - b);
+    const buttons = values.map((value) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "setting-sheet__step";
+      chip.setAttribute("role", "radio");
+      chip.textContent = String(value);
+      chip.onclick = () => {
+        const index = UNIT_CYCLE.indexOf(value);
+        if (index < 0) return;
+        UNIT_INDEX[item.name] = index;
+        saveSettingUnitIndex(item.name, index);
+        setSettingUnitButtonLabel(unitBtn, item.name);
+        buttons.forEach((other) => other.setAttribute("aria-checked", other === chip ? "true" : "false"));
+      };
+      chip.setAttribute("aria-checked", value === current ? "true" : "false");
+      return chip;
+    });
+    chips.append(...buttons);
+    tools.append(label, chips);
+  }
+  if (!tools.children.length) tools.remove();
+
+  const meta = sheet.querySelector(".setting-sheet__meta");
+  const defaultLabel = item.default !== undefined && item.default !== null
+    ? `${getUIText("setting_default_short", "Default")} ${formatSettingRowValue(item, item.default)}`
+    : "";
+  const ruler = sheet.querySelector(".setting-sheet__ruler");
+  if (controlKind === "stepper") {
+    const range = Number.isFinite(Number(item.min)) && Number.isFinite(Number(item.max))
+      ? `${formatSettingDisplayValue(item, item.min)}–${formatSettingDisplayValue(item, item.max)}`
+      : "";
+    meta.textContent = [defaultLabel, range].filter(Boolean).join(" · ");
+    ruler.hidden = false;
+  } else if (defaultLabel) {
+    meta.textContent = defaultLabel;
+  } else {
+    meta.remove();
+  }
+
+  backdrop.appendChild(sheet);
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) closeSettingSheet();
+  });
+  const onKey = (event) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeSettingSheet();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const focusable = [...sheet.querySelectorAll("button, input, [tabindex]:not([tabindex='-1'])")]
+      .filter((node) => !node.disabled && !node.hidden && node.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && (document.activeElement === first || document.activeElement === sheet)) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+  };
+  document.addEventListener("keydown", onKey, true);
+  document.body.appendChild(backdrop);
+
+  settingSheetState = {
+    row,
+    item,
+    sheet,
+    backdrop,
+    reset,
+    onKey,
+    ruler: ruler.hidden ? null : ruler,
+    getStep,
+    restore() {
+      if (home && row.isConnected) home.insertBefore(ctrl, homeNext && homeNext.parentNode === home ? homeNext : null);
+      else ctrl.remove();
+      void unitHome;
+    },
+  };
+  const valueNode = ctrl.querySelector(".val");
+  const current = valueNode?.dataset.rawValue ?? item.default;
+  if (!ruler.hidden && typeof commitValue === "function") bindSettingSheetRuler(settingSheetState, valueNode, commitValue);
+  syncSettingSheet(row, current);
+  void backdrop.offsetWidth;
+  backdrop.classList.add("is-open");
+  sheet.focus({ preventScroll: true });
+  // The ruler is measured after the sheet is laid out.
+  requestAnimationFrame(() => syncSettingSheet(row, valueNode?.dataset.rawValue ?? item.default));
+}
+
+// Dragging the ruler previews the value under the needle and writes it once, on release.
+function bindSettingSheetRuler(state, valueNode, commitValue) {
+  const { ruler, row, item } = state;
+  let drag = null;
+  const min = Number(item.min);
+  const max = Number(item.max);
+  const finish = async (event, cancelled) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const { start, preview } = drag;
+    drag = null;
+    ruler.classList.remove("is-dragging");
+    if (cancelled || preview === start) {
+      if (preview !== start) syncSettingControlState(row, start);
+      return;
+    }
+    await commitValue(preview);
+    const committed = valueNode?.dataset.committedValue;
+    if (committed !== undefined && settingValuesDiffer(committed, preview)) syncSettingControlState(row, committed);
+  };
+  ruler.addEventListener("pointerdown", (event) => {
+    const start = Number(valueNode?.dataset.rawValue ?? item.default);
+    if (!Number.isFinite(start)) return;
+    drag = { id: event.pointerId, x: event.clientX, start, preview: start };
+    ruler.setPointerCapture?.(event.pointerId);
+    ruler.classList.add("is-dragging");
+  });
+  ruler.addEventListener("pointermove", (event) => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const step = settingSheetRulerStep(state);
+    const steps = Math.round((drag.x - event.clientX) / SETTING_RULER_PX);
+    let next = drag.start + steps * step;
+    if (Number.isFinite(min)) next = Math.max(min, next);
+    if (Number.isFinite(max)) next = Math.min(max, next);
+    next = Number(next.toFixed(6));
+    if (next === drag.preview) return;
+    drag.preview = next;
+    syncSettingControlState(row, next);
+  });
+  ruler.addEventListener("pointerup", (event) => { finish(event, false); });
+  ruler.addEventListener("pointercancel", (event) => { finish(event, true); });
+}
+
+// Booleans come back from params as True/False and sit in the catalog as 1/0; compare both as numbers, or a switch
+// left at its default would count as changed.
+function normalizeSettingCompareValue(value) {
+  if (value === true) return 1;
+  if (value === false) return 0;
+  const text = String(value ?? "").trim();
+  const lower = text.toLowerCase();
+  if (lower === "true" || lower === "on" || text === "켜짐") return 1;
+  if (lower === "false" || lower === "off" || text === "꺼짐") return 0;
+  const num = Number(text);
+  return text !== "" && Number.isFinite(num) ? num : text;
+}
+
+function settingValuesDiffer(value, fallback) {
+  const a = normalizeSettingCompareValue(value);
+  const b = normalizeSettingCompareValue(fallback);
+  if (typeof a === "number" && typeof b === "number") return Math.abs(a - b) > 1e-9;
+  return String(a) !== String(b);
+}
+
+function isSettingItemChanged(item, value) {
+  if (!item || item.default === undefined || item.default === null || value === undefined || value === null) return false;
+  return settingValuesDiffer(value, item.default);
+}
+
+// Rows whose value differs from the declared default get .is-changed (highlighted value, reset button shown).
+function markSettingChanged(row, value) {
+  const name = row?.dataset?.settingName || "";
+  const item = findSettingItemByName(name)?.item;
+  if (!row || !item || item.default === undefined || item.default === null) return;
+  row.classList.toggle("is-changed", isSettingItemChanged(item, value));
+  syncSettingListToolbar(row.closest?.("[data-setting-list]"));
+}
+
+// Catalog titles carry their default in brackets ("가속도설정 1 : 10km/h(160)"). The list shows "기본 160" under a
+// changed value, so a bracket that is exactly the default is dropped there; anything else in brackets stays.
+function settingListTitle(item, title) {
+  const text = String(title || "");
+  if (!item || item.default === undefined || item.default === null) return text;
+  const cleaned = text.replace(/\s*\(([^()]*)\)/g, (match, inner) => {
+    // "(160)", "(켜짐)" or a number with its unit, "(0cm)", "(30%)"
+    const withUnit = inner.trim().match(/^(-?\d+(?:\.\d+)?)\s*[a-z%/°]*$/i);
+    const value = withUnit ? Number(withUnit[1]) : normalizeSettingCompareValue(inner.trim());
+    return typeof value === "number" && !settingValuesDiffer(value, item.default) ? " " : match;
+  }).replace(/\s{2,}/g, " ").replace(/\s*:\s*$/, "").trim();
+  return cleaned || text;
+}
+
+// Shorter still for the favourites strip: no trailing scale factor ("x0.01", "*0.01deg") or leading marker.
+function settingShortTitle(item, title) {
+  return settingListTitle(item, title)
+    .replace(/\s*[x×*]\s*\d*\.?\d+\s*[a-z%°]*$/i, "")
+    .replace(/^[_*]+/, "")
+    .trim() || String(title || "");
+}
+
+function getSettingGroupChangeSummary(group) {
+  // The rows the group's list shows (detail-only children excluded), so the tile and the list agree.
+  const names = getSettingItemEntriesForGroup(group).map((entry) => entry.item?.name).filter(Boolean);
+  const peek = settingValueRepository.peekValues?.(names);
+  if (!peek?.complete) return { names, total: names.length, changed: null };
+  let changed = 0;
+  names.forEach((name) => {
+    if (isSettingItemChanged(findSettingItemByName(name)?.item, peek.values[name])) changed += 1;
+  });
+  return { names, total: names.length, changed };
+}
+
+function decorateSettingFavoritesButton(button) {
+  const names = getValidSettingFavoriteNames();
+  button.classList.add("groupBtn--strip");
+  let meta = button.querySelector(".setting-group-meta");
+  if (!meta) {
+    meta = document.createElement("span");
+    meta.className = "setting-group-meta";
+    button.appendChild(meta);
+  }
+  meta.textContent = names.length
+    ? getUIText("setting_favorites_edit", "Edit")
+    : getUIText("setting_favorites_add_hint", "Long press a setting to add it");
+  let strip = button.querySelector(".setting-fav-strip");
+  if (!names.length) {
+    strip?.remove();
+    return;
+  }
+  if (!strip) {
+    strip = document.createElement("span");
+    strip.className = "setting-fav-strip";
+    button.appendChild(strip);
+  }
+  const peek = settingValueRepository.peekValues?.(names);
+  const chips = names.slice(0, 12).map((name) => {
+    const item = findSettingItemByName(name)?.item;
+    const value = peek?.values?.[name] ?? item?.default;
+    const chip = document.createElement("span");
+    chip.className = "setting-fav";
+    const label = document.createElement("span");
+    label.className = "setting-fav__k";
+    label.textContent = settingShortTitle(item, formatItemText(item, "title", "etitle", name));
+    const shown = document.createElement("span");
+    shown.className = "setting-fav__v";
+    shown.textContent = item ? formatSettingRowValue(item, value) : String(value ?? "");
+    const note = document.createElement("span");
+    note.className = "setting-fav__d";
+    const changed = isSettingItemChanged(item, value);
+    chip.classList.toggle("is-changed", changed);
+    note.textContent = changed
+      ? `${getUIText("setting_default_short", "Default")} ${formatSettingRowValue(item, item.default)}`
+      : getUIText("setting_group_default", "Default");
+    chip.append(label, shown, note);
+    return chip;
+  });
+  strip.replaceChildren(...chips);
+}
+
+function decorateSettingGroupList(box = document.getElementById("groupList")) {
+  if (!box) return;
+  const allNames = new Set();
+  box.querySelectorAll(".groupBtn[data-group]").forEach((button) => {
+    const group = button.dataset.group;
+    if (isSettingFavoritesGroup(group)) {
+      decorateSettingFavoritesButton(button);
+      return;
+    }
+    if (getSettingProfileByGroup(group)) return;
+    const summary = getSettingGroupChangeSummary(group);
+    summary.names.forEach((name) => allNames.add(name));
+    let meta = button.querySelector(".setting-group-meta");
+    if (!meta) {
+      meta = document.createElement("span");
+      meta.className = "setting-group-meta";
+      button.appendChild(meta);
+    }
+    const count = getUIText("setting_group_count", "{count} settings", { count: summary.total });
+    meta.replaceChildren(document.createTextNode(count));
+    if (summary.changed) {
+      const changed = document.createElement("b");
+      changed.textContent = getUIText("setting_group_changed", "{count} changed", { count: summary.changed });
+      meta.append(" · ", changed);
+    }
+    button.classList.toggle("has-changes", Boolean(summary.changed));
+  });
+  // A category label stays in "changed only" mode only while one of its groups has a change.
+  let divider = null;
+  let dividerHasChanges = false;
+  [...box.children].forEach((child) => {
+    if (child.classList.contains("setting-category-divider")) {
+      divider?.classList.toggle("has-changes", dividerHasChanges);
+      divider = child;
+      dividerHasChanges = false;
+    } else if (child.classList.contains("has-changes")) {
+      dividerHasChanges = true;
+    }
+  });
+  divider?.classList.toggle("has-changes", dividerHasChanges);
+
+  syncSettingHomeSubtitle(allNames.size);
+
+  // One card above the groups: how many settings differ from their defaults, and a switch to show only those
+  // (the same switch as "Changed" above each list, kept while the page stays open).
+  const names = [...allNames];
+  const peek = settingValueRepository.peekValues?.(names);
+  let card = box.querySelector(".setting-changed-card");
+  if (!peek?.complete || !names.length) {
+    card?.remove();
+    return;
+  }
+  const total = names.filter((name) => isSettingItemChanged(findSettingItemByName(name)?.item, peek.values[name])).length;
+  if (!card) {
+    card = document.createElement("button");
+    card.type = "button";
+    card.className = "setting-changed-card";
+    card.innerHTML = '<span class="setting-changed-card__n"></span>'
+      + '<span class="setting-changed-card__t"><span class="setting-changed-card__title"></span>'
+      + '<small class="setting-changed-card__hint"></small></span><span class="setting-changed-card__state"></span>'
+      + '<span class="setting-changed-card__chev" aria-hidden="true"></span>';
+    card.onclick = () => {
+      settingChangedOnly = !settingChangedOnly;
+      decorateSettingGroupList(box);
+    };
+    const slot = box.querySelector(".setting-inline-search-slot");
+    if (slot) slot.insertAdjacentElement("afterend", card);
+    else box.prepend(card);
+  }
+  card.querySelector(".setting-changed-card__n").textContent = String(total);
+  card.querySelector(".setting-changed-card__title").textContent = getUIText("setting_changed_card_title", "Changed settings");
+  card.querySelector(".setting-changed-card__hint").textContent = settingChangedOnly
+    ? getUIText("setting_changed_card_on", "Showing only changed ones · tap for all")
+    : getUIText("setting_changed_card_hint", "Tap to show only what you changed");
+  card.querySelector(".setting-changed-card__state").textContent = settingChangedOnly
+    ? getUIText("setting_changed_card_state_on", "On")
+    : "";
+  card.setAttribute("aria-pressed", settingChangedOnly ? "true" : "false");
+  box.classList.toggle("is-changed-only", settingChangedOnly);
+}
+
+// "트래버스 · 설정 224개" under the carrotpilot / device tabs.
+function syncSettingHomeSubtitle(total) {
+  const tabBar = document.getElementById("settingTabBar");
+  if (!tabBar) return;
+  let sub = document.getElementById("settingHomeSub");
+  if (!sub) {
+    sub = document.createElement("p");
+    sub.id = "settingHomeSub";
+    sub.className = "setting-home-sub";
+    tabBar.insertAdjacentElement("afterend", sub);
+  }
+  const car = typeof currentCarLastKnownLabel === "string" ? currentCarLastKnownLabel.trim() : "";
+  sub.textContent = car
+    ? getUIText("setting_home_sub", "{car} · {count} settings", { car, count: total })
+    : getUIText("setting_home_sub_nocar", "{count} settings", { count: total });
+  sub.hidden = !total;
+}
+
+// "38개 중 17개 바꿈" under a group's title; the count is in the accent.
+function syncSettingItemsSubtitle(itemsBox) {
+  const header = document.querySelector("#settingScreenItems > .row-between");
+  if (!header) return;
+  let sub = document.getElementById("settingItemsSub");
+  if (!sub) {
+    sub = document.createElement("p");
+    sub.id = "settingItemsSub";
+    sub.className = "setting-items-sub";
+    header.insertAdjacentElement("afterend", sub);
+  }
+  const box = itemsBox?.querySelectorAll ? itemsBox : document.getElementById("items");
+  const total = box ? box.querySelectorAll(".setting.setting--row").length : 0;
+  const changed = box ? box.querySelectorAll(".setting.setting--row.is-changed").length : 0;
+  sub.replaceChildren();
+  sub.hidden = !total;
+  if (!total) return;
+  if (!changed) {
+    sub.textContent = getUIText("setting_items_all_default", "{total} · all at default", { total });
+    return;
+  }
+  const template = getUIText("setting_items_summary", "{changed} of {total} changed", { total });
+  const [before, after = ""] = template.split("{changed}");
+  const count = document.createElement("b");
+  count.textContent = getUIText("setting_items_count", "{count}", { count: changed });
+  sub.append(before, count, after);
+}
+
+let settingGroupDecorRaf = 0;
+function scheduleSettingGroupDecor() {
+  if (settingGroupDecorRaf) return;
+  settingGroupDecorRaf = requestAnimationFrame(() => {
+    settingGroupDecorRaf = 0;
+    decorateSettingGroupList();
+  });
+}
+
+function formatSettingPopularValue(p, raw) {
+  if (raw === null || raw === undefined) return "";
+  const min = Number(p?.min);
+  const max = Number(p?.max);
+  if (min === 0 && max === 1) {
+    const text = String(raw).trim().toLowerCase();
+    if (text === "1" || text === "true" || text === "on") return "ON";
+    if (text === "0" || text === "false" || text === "off") return "OFF";
+  }
+  return formatSettingDisplayValue(p, raw);
+}
+
+// Popular-value maths (normalize / range / order / display entry) is pure and
+// lives in features/settings/popular/popular_values.js. These wrappers inject
+// the app's value formatter and locale.
+function popularCompareOptions(p) {
+  return {
+    formatValue: (raw) => formatSettingPopularValue(p, raw),
+    locale: LANG === "ko" ? "ko-KR" : undefined,
+  };
+}
+
+function normalizeSettingPopularNumericValue(p, raw) {
+  return carrotSettingsRuntime.popular.normalizeNumeric(p, raw);
+}
+
+function isSettingPopularValueInRange(p, raw) {
+  return carrotSettingsRuntime.popular.isInRange(p, raw);
+}
+
+function getSettingPopularDisplayEntry(p, entry) {
+  return carrotSettingsRuntime.popular.buildDisplayEntry(p, entry, popularCompareOptions(p));
+}
+
+function getSettingPopularPrimaryCount(entry) {
+  return carrotSettingsRuntime.popular.primaryCount(entry);
+}
+
+function getSettingPopularSummaryValues(entry) {
+  return carrotSettingsRuntime.popular.summaryValues(entry);
+}
+
+// Popular-value chip/detail rendering lives in
+// features/settings/popular/popular_render.js; these inject the app's value
+// formatter, translator, escape and the aux-derived title/updated strings.
+function popularRenderOptions(p) {
+  return {
+    formatValue: (raw) => formatSettingPopularValue(p, raw),
+    text: getUIText,
+    escape: escapeHtml,
+  };
+}
+
+function renderSettingPopularChipText(p, entry) {
+  return carrotSettingsRuntime.popular.renderChipText(entry, popularRenderOptions(p));
+}
+
+function renderSettingPopularChipHtml(p, entry) {
+  return carrotSettingsRuntime.popular.renderChipHtml(entry, popularRenderOptions(p));
+}
+
+function getSettingPopularDetailTitle() {
+  const carKey = String(settingAuxState.popular.getState().carKey || "").trim();
+  if (carKey) return getUIText("setting_popular_value_car_title", "{car} 인기값", { car: carKey });
+  return getUIText("setting_popular_value_title", "내 차종 인기값");
+}
+
+function formatSettingPopularUpdated(epochSec) {
+  const sec = Number(epochSec || 0);
+  if (!Number.isFinite(sec) || sec <= 0) return "";
+  try {
+    return new Date(sec * 1000).toLocaleString(LANG === "ko" ? "ko-KR" : undefined, {
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", second: "2-digit",
+    });
+  } catch {
+    return "";
+  }
+}
+
+function renderSettingPopularDetailHtml(p, entry) {
+  return carrotSettingsRuntime.popular.renderDetailHtml(entry, {
+    ...popularRenderOptions(p),
+    title: getSettingPopularDetailTitle(),
+    updatedText: formatSettingPopularUpdated(settingAuxState.popular.getState().fetchedAt),
+  });
+}
+
+// The step multiplier lives on the device, not in the browser. Keeping it in
+// localStorage meant it was lost on every browser switch and on every "clear
+// your cache" instruction, which is advice this project hands out often.
+const SETTING_UNIT_STORAGE_KEY = "carrot.settingUnitIndex.v1";
+let settingUnitIndexHydrated = false;
+
+function hydrateSettingUnitIndex(units) {
+  if (units && typeof units === "object") {
+    Object.entries(units).forEach(([name, index]) => {
+      const value = Number(index);
+      if (Number.isInteger(value) && value > 0 && value < UNIT_CYCLE.length) UNIT_INDEX[name] = value;
+    });
+  }
+  // Runs even when the server sent nothing, so an older server (or an empty
+  // store) still gets whatever the browser was holding.
+  if (settingUnitIndexHydrated) return;
+  settingUnitIndexHydrated = true;
+  migrateLocalSettingUnitIndex();
+}
+
+// One-time lift of whatever the browser still holds, so nobody loses the
+// multipliers they had set before this moved to the server.
+function migrateLocalSettingUnitIndex() {
+  let stored = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(SETTING_UNIT_STORAGE_KEY) || "null");
+  } catch (_) {
+    stored = null;
+  }
+  if (!stored || typeof stored !== "object") return;
+
+  const units = {};
+  Object.entries(stored).forEach(([name, index]) => {
+    const value = Number(index);
+    if (!Number.isInteger(value) || value <= 0 || value >= UNIT_CYCLE.length) return;
+    if (name in UNIT_INDEX) return;
+    UNIT_INDEX[name] = value;
+    units[name] = value;
+  });
+
+  try {
+    localStorage.removeItem(SETTING_UNIT_STORAGE_KEY);
+  } catch (_) {}
+  if (Object.keys(units).length) {
+    postJson("/api/setting_unit_index", { units }).catch(() => {});
+  }
 }
 
 function saveSettingUnitIndex(name, index) {
   const key = String(name || "").trim();
   if (!key) return;
-  try {
-    const store = getSettingUnitIndexStore();
-    store[key] = index;
-    localStorage.setItem(SETTING_UNIT_STORAGE_KEY, JSON.stringify(store));
-  } catch (_) {}
+  postJson("/api/setting_unit_index", { units: { [key]: index } }).catch(() => {
+    showAppToast(getUIText("setting_unit_save_failed", "배율을 저장하지 못했습니다."), { tone: "error" });
+  });
 }
 
 function getSettingUnitIndex(name) {
   const key = String(name || "").trim();
   if (!key) return 0;
-  if (!(key in UNIT_INDEX)) {
-    const saved = Number(getSettingUnitIndexStore()[key]);
-    UNIT_INDEX[key] = Number.isInteger(saved) && saved >= 0 && saved < UNIT_CYCLE.length ? saved : 0;
-  }
   if (!Number.isInteger(UNIT_INDEX[key]) || UNIT_INDEX[key] < 0 || UNIT_INDEX[key] >= UNIT_CYCLE.length) {
     UNIT_INDEX[key] = 0;
   }
@@ -911,14 +1678,8 @@ function getSettingUnitValue(name) {
   return UNIT_CYCLE[getSettingUnitIndex(name)] || UNIT_CYCLE[0] || 1;
 }
 
-function getSettingStepValue(name, p) {
-  const decimalUnit = getSettingDecimalUnit(p);
-  const multiplier = getSettingUnitValue(name);
-  return decimalUnit ? Number((decimalUnit * multiplier).toFixed(6)) : multiplier;
-}
-
-function setSettingUnitButtonLabel(button, name, p) {
-  if (button) button.textContent = "x" + getSettingStepValue(name, p);
+function setSettingUnitButtonLabel(button, name) {
+  if (button) button.textContent = "x" + getSettingUnitValue(name);
 }
 
 function cycleSettingUnitValue(name) {
@@ -940,46 +1701,117 @@ function settingChevronSvg(direction = "left") {
 function setSettingItemsTitle(label) {
   if (!itemsTitle) return;
   const safeLabel = escapeHtml(label || "");
+  const backLabel = escapeHtml(UI_STRINGS[LANG]?.setting || getUIText("setting", "Setting"));
   itemsTitle.innerHTML = `
-    <span class="setting-title-backIcon" aria-hidden="true">${settingChevronSvg("left")}</span>
+    <span class="setting-title-back"><span class="setting-title-backIcon" aria-hidden="true">${settingChevronSvg("left")}</span><span class="setting-title-backLabel">${backLabel}</span></span>
     <span class="setting-title-text">${safeLabel}</span>
   `;
 }
 
-function getSettingOptionValues(config) {
+function getSoundLanguageSettingOptions() {
+  return [
+    { code: "auto", name: getUIText("automatic", "Automatic") },
+    { code: "en", name: "English" },
+    { code: "ko", name: "한국어" },
+    { code: "zh-CHS", name: "中文" },
+  ];
+}
+
+function getSoundLanguageSettingOptionLabel(value) {
+  const text = String(value ?? "").trim();
+  const normalized = text.toLowerCase();
+  const match = getSoundLanguageSettingOptions().find((option) => String(option.code || "").trim().toLowerCase() === normalized);
+  return match?.name || text || getUIText("automatic", "Automatic");
+}
+
+function getResolvedSoundLanguageCode(value) {
+  const text = String(value ?? "").trim();
+  if (text && text.toLowerCase() !== "auto") return text;
+  const deviceLang = String(window.__CARROT_BOOTSTRAP__?.deviceLanguage || "").trim();
+  return deviceLang || LANG || "en";
+}
+
+function getSoundAssetDirForLanguage(value) {
+  let normalized = getResolvedSoundLanguageCode(value).replaceAll("_", "-").toLowerCase();
+  if (normalized.startsWith("main-")) normalized = normalized.slice(5);
+  if (normalized === "ko" || normalized.startsWith("ko-")) return "sounds";
+  if (normalized === "zh-chs" || normalized === "zh-hans" || normalized.startsWith("zh")) return "sounds_chs";
+  return "sounds_eng";
+}
+
+async function playSoundLanguageSample(value) {
+  const dir = getSoundAssetDirForLanguage(value);
+  const url = `/sound-assets/${encodeURIComponent(dir)}/audio_speed_down.wav`;
+  if (settingSoundSampleAudio) {
+    settingSoundSampleAudio.pause();
+    settingSoundSampleAudio = null;
+  }
+  const audio = new Audio(url);
+  settingSoundSampleAudio = audio;
+  audio.addEventListener("ended", () => {
+    if (settingSoundSampleAudio === audio) settingSoundSampleAudio = null;
+  }, { once: true });
+  await audio.play();
+}
+
+function getSettingOptionValues(name, config) {
+  if (String(name || "") === "SoundLanguageSetting") {
+    return getSoundLanguageSettingOptions().map((option) => String(option.code || "").trim()).filter(Boolean);
+  }
   if (!config || !Number.isInteger(config.min) || !Number.isInteger(config.max)) return [];
-  if (Array.isArray(config.values) && config.values.length) return config.values.slice();
   const out = [];
   for (let value = config.min; value <= config.max; value += 1) out.push(value);
   return out;
 }
 
 function getSettingOptionLabel(name, value) {
-  return String(value);
+  if (String(name || "") === "SoundLanguageSetting") {
+    return getSoundLanguageSettingOptionLabel(value);
+  }
+  return formatSettingDisplayValue({ name }, value);
 }
 
 function syncSettingControlState(row, value) {
   if (!row) return;
+  markSettingChanged(row, value);
   const text = String(value);
-  const valueButton = row.querySelector(".val");
+  const rowValue = row.querySelector(".setting-row-value__text");
+  if (rowValue) rowValue.textContent = formatSettingRowValue(findSettingItemByName(row.dataset.settingName || "")?.item, value);
+  // While the value sheet is open the row's control lives there.
+  const sheetRoot = settingSheetState?.row === row ? settingSheetState.sheet : null;
+  const pick = (selector) => row.querySelector(selector) || sheetRoot?.querySelector(selector) || null;
+  const pickAll = (selector) => [...row.querySelectorAll(selector), ...(sheetRoot ? sheetRoot.querySelectorAll(selector) : [])];
+  const valueButton = pick(".val");
   if (valueButton) {
     const displayText = formatSettingDisplayValue({ name: row.dataset.settingName || "" }, value);
     valueButton.textContent = displayText;
     valueButton.dataset.rawValue = text;
   }
 
-  const toggle = row.querySelector(".setting-switch__input");
+  const toggle = pick(".c-switch__input");
   if (toggle) toggle.checked = Number(value) === 1;
 
-  const slider = row.querySelector(".setting-slider__input");
+  const slider = pick(".setting-slider__input");
   if (slider) slider.value = text;
 
-  row.querySelectorAll(".setting-segment").forEach((button) => {
+  const segments = pickAll(".setting-segment");
+  segments.forEach((button) => {
     button.classList.toggle("is-active", String(button.dataset.value) === text);
     button.setAttribute("aria-pressed", String(button.dataset.value) === text ? "true" : "false");
   });
+  if (segments.length) {
+    // Selection moved, so the keyboard entry point has to move with it.
+    // create() returns the already-mounted controller and re-syncs it.
+    const group = pick(".setting-segments");
+    if (group) {
+      window.CarrotUI?.segmentedControl?.create(group, {
+        itemSelector: ".setting-segment",
+        selectedAttribute: "aria-pressed",
+      });
+    }
+  }
 
-  const select = row.querySelector(".setting-select");
+  const select = pick(".setting-select");
   if (select) {
     select.value = text;
     if (select.tagName === "BUTTON") {
@@ -987,47 +1819,24 @@ function syncSettingControlState(row, value) {
       select.textContent = getSettingOptionLabel(row.dataset.settingName || "", value);
     }
   }
+  syncSettingSheet(row, value);
 }
 
-const SETTING_SUBNAV_PAGE_STEP = 1;
 let settingGroupTransitionLock = false;
 let settingRenderToken = 0;
 let pendingSettingFocus = null;
 let settingFocusClearTimer = null;
-let settingSearchDebounceTimer = null;
 let settingSearchEntries = [];
-let settingSearchScope = { type: "all", profileId: "" };
 const settingPageRoot = document.getElementById("pageSetting");
 let settingFabMenuOpen = false;
 let CURRENT_SETTING_DETAIL = null;
 
 function isCompactLandscapeMode() {
-  return window.matchMedia("(orientation: landscape)").matches;
-}
-
-function isFixedPortraitSettingSubnavMode() {
-  return window.matchMedia("(max-width: 640px) and (orientation: portrait)").matches;
-}
-
-function syncSettingSubnavFixedOffset() {
-  if (!settingSubnavWrap || !screenItems) return;
-
-  const shouldFix =
-    CURRENT_PAGE === "setting" &&
-    isFixedPortraitSettingSubnavMode() &&
-    screenItems.style.display !== "none" &&
-    settingSubnavWrap.style.display !== "none" &&
-    !settingPageRoot?.classList.contains("setting-profile-active");
-
-  if (!shouldFix) {
-    document.documentElement.style.removeProperty("--setting-fixed-subnav-height");
-    return;
-  }
-
-  const height = Math.ceil(settingSubnavWrap.getBoundingClientRect().height || settingSubnavWrap.offsetHeight || 0);
-  if (height > 0) {
-    document.documentElement.style.setProperty("--setting-fixed-subnav-height", `${height}px`);
-  }
+  // Wide layout = nav rail + two-column split. Shared with the whole app via
+  // CarrotLayout so fold/large-panel detection matches CSS.
+  return window.CarrotLayout
+    ? window.CarrotLayout.isWide()
+    : window.matchMedia("(min-aspect-ratio: 13/10), (horizontal-viewport-segments: 2), (vertical-viewport-segments: 2), (min-width: 640px) and (min-height: 650px)").matches;
 }
 
 function getLandscapeDefaultSettingGroup() {
@@ -1043,8 +1852,26 @@ function getLandscapeDefaultSettingGroup() {
   return match?.group || CURRENT_GROUP || groups[0]?.group || null;
 }
 
+function primeSettingsSnapshotForFirstEntry(snapshot = window.CarrotSettingsStore?.peek?.()) {
+  hydrateSettingUnitIndex(snapshot?.unit_index);
+  const catalog = settingEntryController.primeSnapshot(snapshot);
+  if (!catalog || !isCompactLandscapeMode()) return catalog;
+
+  const initialGroup = getLandscapeDefaultSettingGroup();
+  if (initialGroup) fetchSettingGroupValues(initialGroup).catch(() => {});
+  return catalog;
+}
+
+window.addEventListener("carrot:settings-store", (event) => {
+  if (event.detail?.status === "ready") primeSettingsSnapshotForFirstEntry();
+});
+
+if (window.CarrotSettingsStore?.status === "ready") {
+  queueMicrotask(() => primeSettingsSnapshotForFirstEntry());
+}
+
 function syncSettingSearchFabState() {
-  const isOpen = Boolean(settingSearchPanel && !settingSearchPanel.hidden);
+  const isOpen = settingSearchPanelView.isOpen();
   if (settingPageRoot) settingPageRoot.classList.toggle("setting-search-open", isOpen);
   if (btnSettingSearch) {
     btnSettingSearch.classList.toggle("active", isOpen || settingFabMenuOpen);
@@ -1052,42 +1879,13 @@ function syncSettingSearchFabState() {
   }
 }
 
-function normalizeSettingProfiles(profiles) {
-  return (Array.isArray(profiles) ? profiles : [])
-    .filter((profile) => profile && profile.id && profile.name && profile.values)
-    .map((profile) => ({
-      ...profile,
-      values: { ...(profile.values || {}) },
-      meta: { ...(profile.meta || {}) },
-    }));
-}
-
 async function loadSettingProfiles(force = false) {
-  if (!force && settingProfilesState.loaded) return settingProfilesState.profiles;
-  if (!force && settingProfilesState.loadPromise) return settingProfilesState.loadPromise;
-
-  settingProfilesState.loadPromise = getJson("/api/setting_profiles")
-    .then((payload) => {
-      settingProfilesState.loaded = true;
-      settingProfilesState.profiles = normalizeSettingProfiles(payload?.profiles || []);
-      return settingProfilesState.profiles;
-    })
-    .catch(() => {
-      settingProfilesState.loaded = true;
-      settingProfilesState.profiles = [];
-      return settingProfilesState.profiles;
-    })
-    .finally(() => {
-      settingProfilesState.loadPromise = null;
-    });
-
-  return settingProfilesState.loadPromise;
+  return settingAuxState.profiles.load(force);
 }
 
 function updateSettingProfilesFromPayload(payload) {
   if (!payload || !Array.isArray(payload.profiles)) return;
-  settingProfilesState.loaded = true;
-  settingProfilesState.profiles = normalizeSettingProfiles(payload.profiles);
+  settingAuxState.profiles.replace(payload.profiles);
 }
 
 function formatSettingProfileDate(value) {
@@ -1110,42 +1908,6 @@ function formatSettingProfileDate(value) {
   }
 }
 
-function settingProfileMetaRows(profile) {
-  const meta = profile?.meta || {};
-  const rows = [];
-  if (profile?.created_at) {
-    rows.push([getUIText("setting_profile_created", "Created"), settingsDiffEscape(formatSettingProfileDate(profile.created_at))]);
-  }
-  if (meta.branch) rows.push([getUIText("branch", "Branch"), settingsDiffEscape(meta.branch)]);
-  if (meta.commit) {
-    const commitText = meta.commit_short || String(meta.commit).slice(0, 7);
-    const commitValue = meta.commit_url
-      ? `<a href="${settingsDiffEscape(meta.commit_url)}" target="_blank" rel="noopener">${settingsDiffEscape(commitText)}</a>`
-      : settingsDiffEscape(commitText);
-    rows.push([getUIText("commit", "Commit"), commitValue]);
-  }
-  return rows;
-}
-
-async function openSettingProfileInfo(profile) {
-  const rows = settingProfileMetaRows(profile);
-  const messageHtml = rows.length
-    ? `<div class="setting-profile-info">${rows.map(([label, value]) => `
-        <div class="setting-profile-panel__metaRow">
-          <span>${settingsDiffEscape(label)}</span>
-          <strong>${value}</strong>
-        </div>
-      `).join("")}</div>`
-    : `<div class="setting-profile-info setting-profile-info--empty">${settingsDiffEscape(getUIText("setting_profile_info_empty", "No profile metadata"))}</div>`;
-  await openAppDialog({
-    mode: "alert",
-    title: getUIText("setting_profile_info", "Profile Info"),
-    html: true,
-    messageHtml,
-    confirmLabel: getUIText("ok", "OK"),
-  });
-}
-
 async function saveSettingProfile(profileId, updates) {
   const payload = await postJson("/api/setting_profiles/update", { id: profileId, ...(updates || {}) });
   updateSettingProfilesFromPayload(payload);
@@ -1165,7 +1927,6 @@ async function createSettingProfileFromCurrent() {
     updateSettingProfilesFromPayload(payload);
     const profile = payload.profile;
     renderGroups({ animateGroups: false });
-    renderSettingSubnav();
     if (profile?.id) {
       await selectGroup(settingProfileGroup(profile.id));
       showAppToast(getUIText("setting_profile_saved", "Profile saved"));
@@ -1214,13 +1975,14 @@ async function applySettingProfile(profile) {
   if (selected <= 0 || !ok) return;
 
   try {
-    const result = await postJson("/api/setting_profiles/apply", { id: profile.id, values: profile.values || {} });
-    const failed = new Set((result.result?.fails || []).map((entry) => String(entry?.key || "")).filter(Boolean));
-    const restoredValues = {};
-    (result.preview?.entries || []).forEach((entry) => {
-      if (!entry?.apply || failed.has(String(entry.key))) return;
-      restoredValues[entry.key] = entry.value;
-    });
+    // Send only what the preview marked for apply, not the whole profile. The
+    // server still re-checks each value, so an entry that quietly became
+    // identical is skipped there; the 162 unchanged parameters are just no
+    // longer shipped and re-read on every apply. Selection logic is pure and
+    // tested in features/settings/profiles/apply_plan.js.
+    const applyValues = carrotSettingsRuntime.profiles.selectApplyValues(preview, profile.values);
+    const result = await postJson("/api/setting_profiles/apply", { id: profile.id, values: applyValues });
+    const restoredValues = carrotSettingsRuntime.profiles.collectRestoredValues(result);
     if (Object.keys(restoredValues).length) {
       window.dispatchEvent(new CustomEvent("carrot:paramsrestored", {
         detail: { source: "setting_profile", values: restoredValues },
@@ -1250,7 +2012,6 @@ async function deleteSettingProfile(profile) {
     updateSettingProfilesFromPayload(payload);
     CURRENT_GROUP = null;
     renderGroups({ animateGroups: false });
-    renderSettingSubnav();
     showSettingScreen("groups", false);
     showAppToast(getUIText("setting_profile_deleted", "Profile deleted"));
   } catch (e) {
@@ -1258,52 +2019,92 @@ async function deleteSettingProfile(profile) {
   }
 }
 
-function closeSettingProfileActionMenus(exceptPanel = null) {
-  document.querySelectorAll(".setting-profile-action-menu.is-open").forEach((menu) => {
-    if (exceptPanel && menu === exceptPanel) return;
-    menu.classList.remove("is-open");
-    const button = menu.querySelector(".setting-profile-action-menu__button");
-    const panel = menu.querySelector(".setting-profile-action-menu__panel");
-    if (button) button.setAttribute("aria-expanded", "false");
-    if (panel) {
-      panel.hidden = true;
-      panel.setAttribute("aria-hidden", "true");
-    }
+function closeSettingProfileActionMenus(exceptMenu = null) {
+  settingProfileMenuControllers.forEach((controller, menu) => {
+    if (exceptMenu && menu === exceptMenu) return;
+    controller.close();
   });
 }
 
-function makeSettingProfileMenuItem(label, onClick, className = "") {
+function destroySettingProfileActionMenus() {
+  settingProfileMenuControllers.forEach((controller) => controller.destroy());
+  settingProfileMenuControllers.clear();
+}
+
+function settingProfileActionIcon(kind) {
+  const paths = {
+    edit: "M4 20h4l10.5-10.5a2.12 2.12 0 0 0-3-3L5 17v3m11-12 3 3",
+    search: "M10.5 18a7.5 7.5 0 1 1 5.3-12.8 7.5 7.5 0 0 1 0 10.6L20 20",
+    info: "M12 17v-6m0-4h.01M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20",
+    apply: "m5 12 4 4L19 6",
+    delete: "M6 7h12m-10 0 .7 13h6.6L16 7M10 7V4h4v3",
+  };
+  const path = paths[kind] || paths.info;
+  return `
+    <svg class="setting-profile-action__icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      <path d="${path}"></path>
+    </svg>
+  `;
+}
+
+function makeSettingProfileMenuItem({ label, icon = "info", onClick, className = "" }) {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = `setting-profile-action-menu__item ui-dropdown-menu__item${className ? ` ${className}` : ""}`;
+  button.className = `setting-profile-menu__item ui-dropdown-menu__item${className ? ` ${className}` : ""}`;
   button.setAttribute("role", "menuitem");
-  button.textContent = label;
-  button.onclick = (event) => {
-    event.stopPropagation();
-    closeSettingProfileActionMenus();
-    onClick();
-  };
+  button.innerHTML = `
+    ${settingProfileActionIcon(icon)}
+    <span>${settingsDiffEscape(label)}</span>
+  `;
+  if (typeof onClick === "function") settingProfileMenuActions.set(button, onClick);
   return button;
 }
 
-function appendSettingProfileHeader(profile, container) {
-  const panel = document.createElement("div");
-  panel.className = "setting-profile-panel";
+function renderSettingProfileMetaRows(profile) {
+  const meta = profile?.meta || {};
+  const created = profile?.created_at ? settingsDiffEscape(formatSettingProfileDate(profile.created_at)) : "-";
+  const branch = meta.branch ? settingsDiffEscape(meta.branch) : "-";
+  let commit = "-";
+  if (meta.commit) {
+    const commitText = meta.commit_short || String(meta.commit).slice(0, 7);
+    commit = meta.commit_url
+      ? `<a href="${settingsDiffEscape(meta.commit_url)}" target="_blank" rel="noopener">${settingsDiffEscape(commitText)}</a>`
+      : settingsDiffEscape(commitText);
+  }
+  return [
+    [getUIText("setting_profile_created", "Created"), created],
+    [getUIText("branch", "Branch"), branch],
+    [getUIText("commit", "Commit"), commit],
+  ];
+}
 
-  const titleRow = document.createElement("div");
-  titleRow.className = "setting-profile-panel__titleRow";
-  const input = document.createElement("input");
-  input.className = "setting-profile-panel__name";
-  input.type = "text";
-  input.maxLength = 40;
-  input.value = profile.name || "";
-  input.setAttribute("aria-label", getUIText("setting_profile_name", "Profile name"));
+function appendSettingProfileHeader(profile, container) {
+  if (!container || !profile) return;
+  const panel = document.createElement("div");
+  panel.className = "setting-profile-panel setting-section-block ui-stagger-item";
+
+  const card = document.createElement("div");
+  card.className = "setting-profile-manage-card setting-group-card";
+  const valueCount = Object.keys(profile.values || {}).length;
+
+  const nameRow = document.createElement("div");
+  nameRow.className = "setting-profile-row setting-profile-row--name";
+  const nameLabel = document.createElement("div");
+  nameLabel.className = "setting-profile-row__label";
+  nameLabel.textContent = getUIText("setting_profile_card_title", "Profile ({count})", { count: valueCount });
+  const nameInput = document.createElement("input");
+  nameInput.className = "setting-profile-name-input";
+  nameInput.type = "text";
+  nameInput.maxLength = 40;
+  nameInput.value = profile.name || "";
+  nameInput.setAttribute("aria-label", getUIText("setting_profile_name", "Profile name"));
+
   let nameSaveTimer = 0;
   let nameSaveInFlight = null;
   async function persistProfileName() {
-    const nextName = input.value.trim();
+    const nextName = nameInput.value.trim();
     if (!nextName) {
-      input.value = profile.name || "";
+      nameInput.value = profile.name || "";
       return;
     }
     if (nextName === profile.name) return;
@@ -1312,49 +2113,51 @@ function appendSettingProfileHeader(profile, container) {
       if (nextName === profile.name) return;
     }
     try {
-      input.classList.add("is-saving");
+      nameInput.classList.add("is-saving");
       nameSaveInFlight = saveSettingProfile(profile.id, { name: nextName });
       const nextProfile = await nameSaveInFlight;
       if (nextProfile) profile.name = nextProfile.name;
-      if (itemsTitle) itemsTitle.textContent = profile.name;
       renderGroups({ animateGroups: false });
-      renderSettingSubnav();
+      setSettingItemsTitle(profile.name);
+      showAppToast(getUIText("setting_profile_saved", "Profile saved"));
     } catch (e) {
       showAppToast(e?.message || getUIText("setting_profile_save_failed", "Failed to save profile"), { tone: "error" });
     } finally {
       nameSaveInFlight = null;
-      input.classList.remove("is-saving");
+      nameInput.classList.remove("is-saving");
     }
   }
-  function scheduleProfileNameSave(delay = 500) {
+  function scheduleProfileNameSave(delay = 650) {
     if (nameSaveTimer) clearTimeout(nameSaveTimer);
     nameSaveTimer = window.setTimeout(() => {
       nameSaveTimer = 0;
       persistProfileName().catch(() => {});
     }, delay);
   }
-  input.addEventListener("input", () => scheduleProfileNameSave());
-  input.addEventListener("blur", () => {
+  nameInput.addEventListener("input", () => scheduleProfileNameSave());
+  nameInput.addEventListener("blur", () => {
     if (nameSaveTimer) {
       clearTimeout(nameSaveTimer);
       nameSaveTimer = 0;
     }
     persistProfileName().catch(() => {});
   });
-  input.addEventListener("keydown", (event) => {
+  nameInput.addEventListener("keydown", (event) => {
     if (event.key !== "Enter") return;
     event.preventDefault();
     if (nameSaveTimer) {
       clearTimeout(nameSaveTimer);
       nameSaveTimer = 0;
     }
-    persistProfileName().then(() => input.blur()).catch(() => {});
+    persistProfileName().then(() => nameInput.blur()).catch(() => {});
   });
+
   const menu = document.createElement("div");
-  menu.className = "setting-profile-action-menu ui-dropdown-menu";
+  menu.className = "setting-profile-menu ui-dropdown-menu";
+  menu.addEventListener("click", (event) => event.stopPropagation());
   const menuBtn = document.createElement("button");
   menuBtn.type = "button";
-  menuBtn.className = "setting-profile-action-menu__button ui-dropdown-menu__button";
+  menuBtn.className = "setting-profile-menu__button ui-dropdown-menu__button";
   menuBtn.setAttribute("aria-haspopup", "menu");
   menuBtn.setAttribute("aria-expanded", "false");
   menuBtn.setAttribute("aria-label", getUIText("setting_profile_menu", "Profile menu"));
@@ -1364,43 +2167,78 @@ function appendSettingProfileHeader(profile, container) {
     </svg>
   `;
   const menuPanel = document.createElement("div");
-  menuPanel.className = "setting-profile-action-menu__panel ui-dropdown-menu__panel";
+  menuPanel.className = "setting-profile-menu__panel ui-dropdown-menu__panel";
   menuPanel.setAttribute("role", "menu");
   menuPanel.setAttribute("aria-hidden", "true");
   menuPanel.hidden = true;
-  menuPanel.appendChild(makeSettingProfileMenuItem(
-    getUIText("setting_profile_search", "Search Profile"),
-    () => openSettingSearchPanel({ scope: { type: "profile", profileId: profile.id } }).catch(() => {}),
-  ));
-  menuPanel.appendChild(makeSettingProfileMenuItem(
-    getUIText("setting_profile_info", "Info"),
-    () => openSettingProfileInfo(profile),
-  ));
-  menuPanel.appendChild(makeSettingProfileMenuItem(
-    getUIText("apply", "Apply"),
-    () => applySettingProfile(profile),
-    "setting-profile-action-menu__item--primary",
-  ));
-  menuPanel.appendChild(makeSettingProfileMenuItem(
-    getUIText("delete", "Delete"),
-    () => deleteSettingProfile(profile),
-    "setting-profile-action-menu__item--danger",
-  ));
-  menuBtn.onclick = (event) => {
-    event.stopPropagation();
-    const nextOpen = !menu.classList.contains("is-open");
-    closeSettingProfileActionMenus(menu);
-    menu.classList.toggle("is-open", nextOpen);
-    menuBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
-    menuPanel.hidden = !nextOpen;
-    menuPanel.setAttribute("aria-hidden", nextOpen ? "false" : "true");
-  };
+  // Order: search, apply, delete — search leads while the overlay search is
+  // enabled. The destructive delete stays last, away from the others.
+  if (SETTING_OVERLAY_SEARCH_ENABLED) {
+    menuPanel.appendChild(makeSettingProfileMenuItem({
+      label: getUIText("setting_profile_search", "Search Profile"),
+      icon: "search",
+      onClick: () => openSettingSearchPanel({ scope: { type: "profile", profileId: profile.id } }).catch(() => {}),
+    }));
+  }
+  menuPanel.appendChild(makeSettingProfileMenuItem({
+    label: getUIText("apply", "Apply"),
+    icon: "apply",
+    onClick: () => applySettingProfile(profile),
+    className: "setting-profile-menu__item--primary",
+  }));
+  menuPanel.appendChild(makeSettingProfileMenuItem({
+    label: getUIText("delete", "Delete"),
+    icon: "delete",
+    onClick: () => deleteSettingProfile(profile),
+    className: "setting-profile-menu__item--danger",
+  }));
   menu.appendChild(menuBtn);
   menu.appendChild(menuPanel);
-  titleRow.appendChild(input);
-  titleRow.appendChild(menu);
+  const menuApi = window.CarrotUI?.menu;
+  if (typeof menuApi?.mount === "function") {
+    const controller = menuApi.mount({
+      root: menu,
+      trigger: menuBtn,
+      panel: menuPanel,
+      itemSelector: ".setting-profile-menu__item",
+      beforeOpen: () => {
+        closeSettingProfileActionMenus(menu);
+        return true;
+      },
+      onSelect: (item) => {
+        const action = settingProfileMenuActions.get(item);
+        if (typeof action === "function") {
+          Promise.resolve().then(() => action()).catch(() => {});
+        }
+      },
+    });
+    settingProfileMenuControllers.set(menu, controller);
+  }
 
-  panel.appendChild(titleRow);
+  const rows = document.createElement("div");
+  rows.className = "setting-profile-card__rows";
+
+  nameRow.appendChild(nameLabel);
+  nameRow.appendChild(nameInput);
+  nameRow.appendChild(menu);
+  rows.appendChild(nameRow);
+
+  renderSettingProfileMetaRows(profile).forEach(([label, value]) => {
+    const row = document.createElement("div");
+    row.className = "setting-profile-row";
+    const rowLabel = document.createElement("div");
+    rowLabel.className = "setting-profile-row__label";
+    rowLabel.textContent = label;
+    const rowValue = document.createElement("div");
+    rowValue.className = "setting-profile-row__value";
+    rowValue.innerHTML = value;
+    row.appendChild(rowLabel);
+    row.appendChild(rowValue);
+    rows.appendChild(row);
+  });
+
+  card.appendChild(rows);
+  panel.appendChild(card);
   container.appendChild(panel);
 }
 
@@ -1433,7 +2271,7 @@ function syncSettingFabMenuState() {
     }
   }
   if (btnSettingSearch) {
-    btnSettingSearch.classList.toggle("active", settingFabMenuOpen || Boolean(settingSearchPanel && !settingSearchPanel.hidden));
+    btnSettingSearch.classList.toggle("active", settingFabMenuOpen || settingSearchPanelView.isOpen());
     btnSettingSearch.setAttribute("aria-expanded", settingFabMenuOpen ? "true" : "false");
   }
 }
@@ -1449,99 +2287,93 @@ function toggleSettingFabMenu() {
   syncSettingFabMenuState();
 }
 
-function mountSettingSearchOverlay() {
-  if (settingSearchBackdrop && settingSearchBackdrop.parentElement !== document.body) {
-    document.body.appendChild(settingSearchBackdrop);
-  }
-  if (settingSearchPanel && settingSearchPanel.parentElement !== document.body) {
-    document.body.appendChild(settingSearchPanel);
-  }
-}
-
-function makeSettingSearchEntry({ source, profile = null, group, item }) {
-  const groupLabel = getSettingGroupLabel(group);
-  const contextGroupLabel = getSettingItemContextLabel(group, item);
-  const title = formatItemText(item, "title", "etitle", "");
-  const descr = formatItemText(item, "descr", "edescr", "");
-  const isProfile = source === "profile" && profile?.id;
-  const profileName = isProfile ? String(profile.name || "") : "";
-  const sourceLabel = isProfile
-    ? getUIText("setting_search_source_profile", "Profile")
-    : getUIText("setting_search_source_carrot", "CarrotPilot");
-  const contextLabel = isProfile
-    ? `${profileName} / ${contextGroupLabel}`
-    : contextGroupLabel;
-
-  return {
-    source: isProfile ? "profile" : "carrot",
-    sourceLabel,
-    profileId: isProfile ? profile.id : "",
-    profileName,
-    group: isProfile ? settingProfileGroup(profile.id) : group,
-    originalGroup: group,
-    groupLabel,
-    contextGroupLabel,
-    contextLabel,
-    name: item.name,
-    title,
-    descr,
-    haystack: [sourceLabel, profileName, groupLabel, contextGroupLabel, item.name, title, descr].join("\n").toLowerCase(),
-  };
-}
-
 function rebuildSettingSearchEntries() {
-  const groups = SETTINGS?.groups || [];
-  const entries = [];
-
-  groups.forEach((groupMeta) => {
-    const group = groupMeta.group;
-    const groupLabel = getSettingGroupLabel(group);
-    const list = SETTINGS?.items_by_group?.[group] || [];
-
-    list.forEach((item) => {
-      entries.push(makeSettingSearchEntry({ source: "carrot", group, item }));
-    });
+  settingSearchEntries = getSettingDerivedModel().buildSearchEntries({
+    carrot: getUIText("setting_search_source_carrot", "CarrotPilot"),
+    profile: getUIText("setting_search_source_profile", "Profile"),
   });
-
-  (settingProfilesState.profiles || []).forEach((profile) => {
-    getProfileSettingEntries(profile).forEach((entry) => {
-      entries.push(makeSettingSearchEntry({
-        source: "profile",
-        profile,
-        group: entry.group,
-        item: entry.item,
-      }));
-    });
-  });
-
-  settingSearchEntries = entries;
-  return entries;
-}
-
-function getSettingSearchEntries() {
   return settingSearchEntries;
 }
 
+// Pure highlight logic (and its escaping guarantees) live in
+// features/settings/search/highlight.js; this passes the app's escapeHtml in.
 function highlightSettingSearchText(text, query) {
-  const raw = String(text ?? "");
-  const q = String(query || "").trim().toLowerCase();
-  if (!raw || !q) return escapeHtml(raw);
-
-  const lower = raw.toLowerCase();
-  const start = lower.indexOf(q);
-  if (start < 0) return escapeHtml(raw);
-
-  const end = start + q.length;
-  return `${escapeHtml(raw.slice(0, start))}<mark class="setting-search-result__mark">${escapeHtml(raw.slice(start, end))}</mark>${escapeHtml(raw.slice(end))}`;
+  return carrotSettingsRuntime.search.highlight(text, query, { escape: escapeHtml });
 }
 
-function getSettingSearchScopeLabel() {
-  if (settingSearchScope.type === "profile") {
-    const profile = getSettingProfileById(settingSearchScope.profileId);
-    return profile?.name || getUIText("setting_search_source_profile", "Profile");
+async function selectSettingSearchEntry(entry) {
+  try {
+    const detailParent = String(entry.detailParent || "");
+    if (entry.source === "profile" && entry.profileId && entry.originalGroup) {
+      settingProfileSectionExpandedState.set(`${entry.profileId}:${entry.originalGroup}`, true);
+    }
+    closeSettingSearchPanel({ syncHistory: false });
+    if (entry.searchOnly) {
+      // This row is intentionally absent from its normal group. Render the
+      // matching live control in the inline-search virtual group instead.
+      await applySettingInlineSearch(entry.name);
+      focusSettingItem(entry.name);
+      return;
+    }
+    pendingSettingFocus = { group: entry.group, name: entry.name };
+    if (CURRENT_GROUP === entry.group && !CURRENT_SETTING_DETAIL && screenItems && screenItems.style.display !== "none") {
+      focusSettingItem(entry.name);
+      return;
+    }
+    if (detailParent) {
+      // A detail child only exists inside its parent's detail screen: open the
+      // group first, then the parent detail, and let the pending focus land on
+      // the child row once it renders.
+      if (CURRENT_GROUP === entry.group && CURRENT_SETTING_DETAIL === detailParent) {
+        focusSettingItem(entry.name);
+        return;
+      }
+      await activateSettingGroup(entry.group, true);
+      await selectSettingDetail(entry.group, detailParent, true);
+      return;
+    }
+    await activateSettingGroup(entry.group, true);
+  } catch (e) {
+    showAppToast(e.message || "Search jump failed", { tone: "error" });
   }
-  return getUIText("setting_search_all", "All settings");
 }
+
+// Overlay panel DOM state (visibility, scope, labels, results, debounce) lives
+// in features/settings/search/panel.js. The page keeps settings/profile
+// loading, history entries, the FAB state and the modal scroll lock.
+const settingSearchPanelView = settingSearchRuntime.createPanel({
+  elements: {
+    panel: document.getElementById("settingSearchPanel"),
+    backdrop: document.getElementById("settingSearchBackdrop"),
+    form: document.getElementById("settingSearchForm"),
+    input: document.getElementById("settingSearchInput"),
+    results: document.getElementById("settingSearchResults"),
+  },
+  getEntries: () => {
+    if (!SETTINGS) return [];
+    if (!settingSearchEntries.length) rebuildSettingSearchEntries();
+    return settingSearchEntries;
+  },
+  getLabels: () => ({
+    all: getUIText("setting_search_all", "All settings"),
+    placeholder: getUIText("setting_search_placeholder", "Search name, description, group"),
+    profilePlaceholder: getUIText("setting_profile_search_placeholder", "Search in this profile"),
+    empty: getUIText("setting_search_empty", "No matching settings found."),
+    sourceCarrot: getUIText("setting_search_source_carrot", "CarrotPilot"),
+    sourceProfile: getUIText("setting_search_source_profile", "Profile"),
+    count: getUIText("setting_inline_search_count", "Showing {shown} of {total}"),
+  }),
+  getProfileName: (profileId) => getSettingProfileById(profileId)?.name || "",
+  escape: escapeHtml,
+  highlight: highlightSettingSearchText,
+  onSelect: selectSettingSearchEntry,
+  onRequestClose: () => closeSettingSearchPanel({ syncHistory: true }),
+  onOpenChange: () => syncSettingSearchFabState(),
+  // The panel keeps `hidden` until its close fade finishes; re-sync the modal
+  // body lock then, like the shared dialog's finalize step.
+  onHidden: () => syncModalBodyLock(),
+});
+settingSearchPanelView.bind();
 
 function clearSettingItemFocus() {
   if (settingFocusClearTimer) {
@@ -1574,8 +2406,18 @@ function hasSettingViewportLayoutChanged() {
   );
 }
 
+function isPortraitInternalScrollMode() {
+  if (window.CarrotLayout?.isWide?.()) return false;
+  return Boolean(window.matchMedia && window.matchMedia("(max-width: 640px), (aspect-ratio < 13/10) and (max-width: 639px), (aspect-ratio < 13/10) and (max-height: 649px)").matches);
+}
+
 function getSettingItemsScrollContainer() {
   if (isCompactLandscapeMode() && screenItems) return screenItems;
+  // 세로 구조(뷰포트 고정 높이 + 화면 내부 스크롤)에서는 활성 화면이 스크롤러다.
+  if (isPortraitInternalScrollMode()) {
+    if (screenItems && screenItems.style.display !== "none" && !screenItems.classList.contains("hidden")) return screenItems;
+    if (screenGroups && screenGroups.style.display !== "none" && !screenGroups.classList.contains("hidden")) return screenGroups;
+  }
   return document.scrollingElement || document.documentElement || document.body;
 }
 
@@ -1632,8 +2474,9 @@ function resetSettingItemsViewport() {
 }
 
 function hasRenderedSettingItems(group = CURRENT_GROUP) {
-  const itemsBox = document.getElementById("items");
+  const itemsBox = getSettingItemRenderContainer(group) || document.getElementById("items");
   if (!itemsBox || !group) return false;
+  if (group === SETTING_INLINE_SEARCH_GROUP && itemsBox.dataset.renderedSearchQuery !== settingInlineSearchQuery) return false;
   return itemsBox.dataset.renderedGroup === group && !itemsBox.dataset.renderedDetail && itemsBox.childElementCount > 0;
 }
 
@@ -1642,8 +2485,13 @@ function isCarrotSettingTabActive() {
 }
 
 function syncSettingGroupChrome(group = CURRENT_GROUP) {
+  mountSettingInlineSearch();
+  if (group === SETTING_INLINE_SEARCH_GROUP) {
+    history.replaceState({ ...history.state, inlineSearchQuery: settingInlineSearchQuery }, "");
+  }
   const meta = document.getElementById("groupMeta");
   const list = getSettingItemEntriesForGroup(group);
+  const profile = getSettingProfileByGroup(group);
   const groupLabel = group ? getSettingGroupLabel(group) : "";
   if (CURRENT_SETTING_DETAIL) {
     const detailEntry = getSettingDetailEntry(group, CURRENT_SETTING_DETAIL);
@@ -1655,7 +2503,11 @@ function syncSettingGroupChrome(group = CURRENT_GROUP) {
     }
     return;
   }
-  if (meta && group) meta.textContent = `${group} / ${list.length}`;
+  if (meta && group) {
+    meta.classList.remove("setting-profile-meta");
+    meta.textContent = group === SETTING_INLINE_SEARCH_GROUP ? getSettingInlineSearchCountLabel()
+      : profile ? "" : `${group} / ${list.length}`;
+  }
   if (group) {
     settingTitle.textContent = (UI_STRINGS[LANG].setting || "Setting") + " - " + groupLabel;
     setSettingItemsTitle(groupLabel);
@@ -1677,6 +2529,23 @@ function isSettingInlineControlTarget(target) {
   return Boolean(target?.closest?.(".ctrl, button, input, select, textarea, a"));
 }
 
+const SETTING_VALUE_CONTROL_HIT_OUTSET = 8;
+
+function isSettingValueControlHit(event, row = null) {
+  if (!event || typeof event.clientX !== "number" || typeof event.clientY !== "number") return false;
+  const root = row || event.target?.closest?.(".setting[data-setting-name]");
+  const ctrl = root?.querySelector?.(".ctrl--value");
+  if (!ctrl) return false;
+  const rect = ctrl.getBoundingClientRect();
+  const outset = SETTING_VALUE_CONTROL_HIT_OUTSET;
+  return (
+    event.clientX >= rect.left - outset &&
+    event.clientX <= rect.right + outset &&
+    event.clientY >= rect.top - outset &&
+    event.clientY <= rect.bottom + outset
+  );
+}
+
 async function selectSettingDetail(group, name, pushHistory = true) {
   const targetGroup = group || CURRENT_GROUP;
   const targetName = String(name || "").trim();
@@ -1685,7 +2554,12 @@ async function selectSettingDetail(group, name, pushHistory = true) {
   saveCurrentSettingScrollPosition(targetGroup);
   CURRENT_GROUP = targetGroup;
   CURRENT_SETTING_DETAIL = targetName;
-  showSettingScreen("items", false);
+  if (targetGroup === SETTING_INLINE_SEARCH_GROUP) settingValueRepository.invalidateGroup(targetGroup);
+  if (targetGroup === SETTING_INLINE_SEARCH_GROUP && !isCompactLandscapeMode()) {
+    // The detail opens on the items screen; the search field (and its
+    // keyboard) must not hover over it from behind.
+    document.getElementById("settingInlineSearchInput")?.blur();
+  }
   if (pushHistory) {
     history.pushState({
       page: "setting",
@@ -1694,11 +2568,53 @@ async function selectSettingDetail(group, name, pushHistory = true) {
       settingName: targetName,
     }, "");
   }
-  await renderItems(targetGroup, {
+  await transitionSettingItemsContent(() => renderItems(targetGroup, {
     detailName: targetName,
     scrollMode: "top",
-    animateItems: true,
-    forceValues: true,
+    animateItems: false,
+  }), "forward");
+}
+
+function loadSettingDocumentationPanel(contextPanel, name, renderToken) {
+  contextPanel.setLoading(
+    "description",
+    getUIText("setting_doc_loading", "Loading guide..."),
+  );
+  settingDocumentationRuntime.load(name, LANG).then((payload) => {
+    if (renderToken !== settingRenderToken || !contextPanel.root.isConnected) return;
+    if (!payload?.available || !Array.isArray(payload.ast)) {
+      contextPanel.setEmpty(
+        "description",
+        getUIText("setting_context_description_empty", "No detailed description is available yet."),
+      );
+      return;
+    }
+
+    const content = document.createElement("div");
+    content.className = "setting-context__documentation";
+    if (payload.fallback) {
+      const fallback = document.createElement("div");
+      fallback.className = "setting-doc-language-fallback";
+      fallback.textContent = getUIText(
+        "setting_doc_language_fallback",
+        "This detailed guide is currently shown in English.",
+      );
+      content.appendChild(fallback);
+    }
+
+    const article = settingDocumentationRuntime.renderAst(document, payload.ast, {
+      text: getUIText,
+    });
+    content.appendChild(article);
+    contextPanel.root.dataset.docSource = `${payload.source || ""}#${payload.anchor || ""}`;
+    contextPanel.root.dataset.docContentSource = payload.content_source || "";
+    contextPanel.setContent("description", content);
+  }).catch(() => {
+    if (renderToken !== settingRenderToken || !contextPanel.root.isConnected) return;
+    contextPanel.setEmpty(
+      "description",
+      getUIText("setting_doc_load_failed", "The detailed guide could not be loaded."),
+    );
   });
 }
 
@@ -1714,10 +2630,20 @@ function syncSettingMarqueeOverflow(root = document) {
     const elWidth = el.clientWidth || 0;
     if (elWidth <= 0) return;
     const overflow = content.scrollWidth > el.clientWidth + 2;
-    const distance = Math.max(0, content.scrollWidth - el.clientWidth + 18);
+    const distance = Math.max(0, content.scrollWidth - el.clientWidth);
     const nextDistance = `${distance}px`;
     const prevDistance = el.style.getPropertyValue("--setting-marquee-distance");
     const wasOverflowing = el.classList.contains("is-overflowing");
+    if (el._settingMarqueeResetTimer) {
+      clearTimeout(el._settingMarqueeResetTimer);
+      el._settingMarqueeResetTimer = null;
+    }
+    if (el._settingMarqueeRestoreTimer) {
+      clearTimeout(el._settingMarqueeRestoreTimer);
+      el._settingMarqueeRestoreTimer = null;
+    }
+    el._settingMarqueeResetting = false;
+    el.classList.remove("is-manual");
     el.style.setProperty("--setting-marquee-distance", nextDistance);
     el.scrollLeft = 0;
     if (!overflow) {
@@ -1737,12 +2663,19 @@ function syncSettingMarqueeOverflow(root = document) {
 }
 
 function focusSettingItem(name, behavior = "smooth") {
-  const itemsBox = document.getElementById("items");
-  if (!itemsBox || !name) return false;
-
-  const target = Array.from(itemsBox.querySelectorAll(".setting")).find(
-    (el) => el.dataset.settingName === name,
-  );
+  if (!name) return false;
+  // The row may live on the items screen or in the in-place search results;
+  // prefer whichever surface is actually visible.
+  let target = null;
+  for (const box of [document.getElementById("items"), document.getElementById("settingInlineSearchResults")]) {
+    if (!box) continue;
+    const found = Array.from(box.querySelectorAll(".setting")).find(
+      (el) => el.dataset.settingName === name,
+    );
+    if (!found) continue;
+    if (!target || found.offsetParent !== null) target = found;
+    if (found.offsetParent !== null) break;
+  }
   if (!target) return false;
 
   const section = target.closest(".setting-profile-section");
@@ -1764,27 +2697,34 @@ function focusSettingItem(name, behavior = "smooth") {
   return true;
 }
 
+// Jump from another page (the tools page's tuning advice card) straight to one setting row: open the settings
+// page, wait for its catalog, then take the same path as a search hit (group, detail parent, search-only rows).
+async function openSettingByName(name) {
+  const key = String(name || "");
+  if (!key) return false;
+  if (CURRENT_PAGE !== "setting" && typeof showPage === "function") showPage("setting", true);
+  try {
+    await loadSettings();
+  } catch (_) {
+    return false;
+  }
+  const entries = rebuildSettingSearchEntries();
+  const entry = entries.find((item) => item.name === key && item.source !== "profile")
+    || entries.find((item) => item.name === key);
+  if (!entry) {
+    showAppToast(getUIText("setting_jump_missing", "This setting is not shown for this car: {name}").replace("{name}", key), { tone: "error" });
+    return false;
+  }
+  await selectSettingSearchEntry(entry);
+  return true;
+}
+
+window.openSettingByName = openSettingByName;
+
 function closeSettingSearchPanel(options = {}) {
   const syncHistory = Boolean(options.syncHistory);
   const fromHistory = Boolean(options.fromHistory);
-  if (settingSearchDebounceTimer) {
-    clearTimeout(settingSearchDebounceTimer);
-    settingSearchDebounceTimer = null;
-  }
-  if (settingSearchPanel) {
-    settingSearchPanel.hidden = true;
-    settingSearchPanel.setAttribute("aria-hidden", "true");
-  }
-  if (settingSearchBackdrop) settingSearchBackdrop.hidden = true;
-  syncSettingSearchFabState();
-
-  if (settingSearchInput) {
-    settingSearchInput.value = "";
-    settingSearchInput.placeholder = getUIText("setting_search_placeholder", "Search name, description, group");
-    settingSearchInput.removeAttribute("aria-label");
-  }
-  if (settingSearchResults) settingSearchResults.innerHTML = "";
-  settingSearchScope = { type: "all", profileId: "" };
+  settingSearchPanelView.hide();
   syncModalBodyLock();
 
   const state = history.state || {};
@@ -1798,109 +2738,13 @@ function closeSettingSearchPanel(options = {}) {
   }
 }
 
-function renderSettingSearchResults(query = "") {
-  if (!settingSearchResults) return;
-
-  const trimmed = String(query || "").trim();
-  if (!SETTINGS) {
-    settingSearchResults.innerHTML = "";
-    return;
-  }
-
-  if (!trimmed) {
-    settingSearchResults.innerHTML = "";
-    return;
-  }
-
-  if (!settingSearchEntries.length && SETTINGS) {
-    rebuildSettingSearchEntries();
-  }
-
-  const q = trimmed.toLowerCase();
-  const matches = getSettingSearchEntries()
-    .filter((entry) => {
-      if (!entry.haystack.includes(q)) return false;
-      if (settingSearchScope.type === "profile") {
-        return entry.source === "profile" && entry.profileId === settingSearchScope.profileId;
-      }
-      return true;
-    })
-    .slice(0, 36);
-
-  settingSearchResults.innerHTML = "";
-
-  if (!matches.length) {
-    const empty = document.createElement("div");
-    empty.className = "setting-search-result setting-search-result--empty";
-    empty.textContent = getUIText("setting_search_empty", "No matching settings found.");
-    settingSearchResults.appendChild(empty);
-    return;
-  }
-
-  const sections = [
-    {
-      key: "carrot",
-      title: getUIText("setting_search_source_carrot", "CarrotPilot"),
-      entries: matches.filter((entry) => entry.source === "carrot"),
-    },
-    {
-      key: "profile",
-      title: getUIText("setting_search_source_profile", "Profile"),
-      entries: matches.filter((entry) => entry.source === "profile"),
-    },
-  ].filter((section) => section.entries.length);
-
-  sections.forEach((section) => {
-    const sectionEl = document.createElement("div");
-    sectionEl.className = "setting-search-section";
-    sectionEl.innerHTML = `
-      <div class="setting-search-section__title">
-        <span>${escapeHtml(section.title)}</span>
-        <strong>${section.entries.length}</strong>
-      </div>
-    `;
-    settingSearchResults.appendChild(sectionEl);
-
-    section.entries.forEach((entry) => {
-      const button = document.createElement("button");
-      button.type = "button";
-      button.className = "setting-search-result";
-      const metaLabel = entry.source === "profile"
-        ? `${entry.profileName} / ${entry.contextGroupLabel || entry.groupLabel}`
-        : entry.contextGroupLabel || entry.groupLabel;
-      button.innerHTML = `
-        <div class="setting-search-result__group">${highlightSettingSearchText(metaLabel, trimmed)}</div>
-        <div class="setting-search-result__title">${highlightSettingSearchText(entry.title || entry.name, trimmed)}</div>
-        ${entry.name && entry.name !== entry.title ? `<div class="setting-search-result__name">${highlightSettingSearchText(entry.name, trimmed)}</div>` : ""}
-        ${entry.descr ? `<div class="setting-search-result__descr">${highlightSettingSearchText(entry.descr, trimmed)}</div>` : ""}
-      `;
-      button.onclick = async () => {
-        try {
-          pendingSettingFocus = { group: entry.group, name: entry.name };
-          if (entry.source === "profile" && entry.profileId && entry.originalGroup) {
-            settingProfileSectionExpandedState.set(`${entry.profileId}:${entry.originalGroup}`, true);
-          }
-          closeSettingSearchPanel({ syncHistory: false });
-          if (CURRENT_GROUP === entry.group && !CURRENT_SETTING_DETAIL && screenItems && screenItems.style.display !== "none") {
-            focusSettingItem(entry.name);
-            return;
-          }
-          await activateSettingGroup(entry.group, true);
-        } catch (e) {
-          showAppToast(e.message || "Search jump failed", { tone: "error" });
-        }
-      };
-      sectionEl.appendChild(button);
-    });
-  });
-}
-
 async function openSettingSearchPanel(options = {}) {
+  // Single gate for every entry point (FAB menu, profile card, history).
+  if (!SETTING_OVERLAY_SEARCH_ENABLED) return;
   const pushHistory = options.pushHistory !== false;
   const scope = options.scope || { type: "all", profileId: "" };
   if (CURRENT_PAGE !== "setting") return;
   closeSettingFabMenu();
-  closeSettingProfileActionMenus();
   if (!SETTINGS) {
     try {
       await loadSettings();
@@ -1909,17 +2753,9 @@ async function openSettingSearchPanel(options = {}) {
     }
   }
   await loadSettingProfiles();
-  settingSearchScope = {
-    type: scope.type === "profile" && scope.profileId ? "profile" : "all",
-    profileId: scope.type === "profile" && scope.profileId ? String(scope.profileId) : "",
-  };
+  const activeScope = settingSearchPanelView.setScope(scope);
   rebuildSettingSearchEntries();
-  if (!settingSearchPanel) return;
-  mountSettingSearchOverlay();
-  settingSearchPanel.hidden = false;
-  settingSearchPanel.setAttribute("aria-hidden", "false");
-  if (settingSearchBackdrop) settingSearchBackdrop.hidden = false;
-  syncSettingSearchFabState();
+  settingSearchPanelView.show();
   const state = history.state || {};
   if (pushHistory && !(state.page === "setting" && state.search)) {
     history.pushState({
@@ -1928,29 +2764,31 @@ async function openSettingSearchPanel(options = {}) {
       group: CURRENT_GROUP || null,
       settingName: CURRENT_SETTING_DETAIL || null,
       search: true,
-      searchScope: settingSearchScope.type,
-      profileId: settingSearchScope.profileId || null,
+      searchScope: activeScope.type,
+      profileId: activeScope.profileId || null,
     }, "");
   }
   syncModalBodyLock();
-  if (settingSearchInput) {
-    settingSearchInput.placeholder = settingSearchScope.type === "profile"
-      ? getUIText("setting_profile_search_placeholder", "Search in this profile")
-      : getUIText("setting_search_placeholder", "Search name, description, group");
-    settingSearchInput.setAttribute("aria-label", getSettingSearchScopeLabel());
-  }
-  renderSettingSearchResults(settingSearchInput?.value || "");
-  requestAnimationFrame(() => {
-    settingSearchInput?.focus({ preventScroll: true });
-    settingSearchInput?.select();
-  });
 }
 
 if (btnSettingSearch) {
-  btnSettingSearch.onclick = () => toggleSettingFabMenu();
+  btnSettingSearch.addEventListener("animationend", (event) => {
+    if (event.animationName === "setting-fab-bounce") {
+      btnSettingSearch.classList.remove("is-bouncing");
+    }
+  });
+  btnSettingSearch.onclick = () => {
+    // 빠른 연타에도 바운스가 다시 재생되도록 클래스 제거 후 reflow 강제
+    btnSettingSearch.classList.remove("is-bouncing");
+    void btnSettingSearch.offsetWidth;
+    btnSettingSearch.classList.add("is-bouncing");
+    toggleSettingFabMenu();
+  };
 }
 
 if (btnSettingFabSearch) {
+  // Hidden with the retired overlay search; the flag restores both together.
+  btnSettingFabSearch.hidden = !SETTING_OVERLAY_SEARCH_ENABLED;
   btnSettingFabSearch.onclick = () => {
     closeSettingFabMenu();
     openSettingSearchPanel().catch(() => {});
@@ -1960,6 +2798,99 @@ if (btnSettingFabSearch) {
 if (btnSettingFabProfileAdd) {
   btnSettingFabProfileAdd.onclick = () => {
     createSettingProfileFromCurrent().catch(() => {});
+  };
+}
+
+// One screen that answers "is my configuration still what it was, and can I
+// trust the change history?" — the two questions nobody could answer while
+// settings were drifting.
+if (btnSettingFabFingerprint) {
+  btnSettingFabFingerprint.onclick = async () => {
+    closeSettingFabMenu();
+    try {
+      const [fingerprint, integrity, recent] = await Promise.all([
+        getJson("/api/param_fingerprint"),
+        getJson("/api/param_changes/verify"),
+        // Over-fetch so 12 real settings remain after synthetic keys are dropped.
+        getJson("/api/param_changes?limit=60").catch(() => ({ changes: [] })),
+      ]);
+      // Show only real settings, dropping any leftover records for synthetic
+      // keys (GitPullTime) or hardware values (DeviceType) already in the log
+      // from before they were filtered out. This hides them without a reboot.
+      const settingChanges = (recent.changes || [])
+        .filter((record) => findSettingItemByName(record?.name))
+        .slice(0, 12);
+      // Each row is shown by its human title (not the internal key) and its
+      // value is formatted the same way the settings screen shows it (units,
+      // ON/OFF), so a non-developer reads "타이어공기압 표시  꺼짐 → 켜짐"
+      // instead of "ShowTpms  0 → 1".
+      const historyHtml = carrotSettingsRuntime.history.renderHtml(settingChanges, {
+        escape: escapeHtml,
+        text: getUIText,
+        locale: LANG === "ko" ? "ko-KR" : undefined,
+        withName: true,
+        displayName: (record) => {
+          const item = findSettingItemByName(record?.name)?.item;
+          return settingItemTitle(item, record?.name || "") || record?.name || "";
+        },
+        formatValue: (value) => String(value ?? ""),
+        formatFor: (record, value) => {
+          const item = findSettingItemByName(record?.name)?.item;
+          return item ? formatSettingPopularValue(item, value) : String(value ?? "");
+        },
+      });
+      // Summary (code + one-line meaning + count/integrity note) is a pure,
+      // tested module; the page only supplies the fetched data and formatters.
+      const summaryHtml = carrotSettingsRuntime.fingerprint.renderSummary(
+        {
+          fingerprint: fingerprint.fingerprint,
+          count: fingerprint.count,
+          integrity,
+          baseline: fingerprint.baseline,
+          changed: fingerprint.changed,
+          changed_count: fingerprint.changed_count,
+        },
+        { escape: escapeHtml, text: getUIText },
+      );
+      // "지금을 기준으로" saves the current settings as the reference. The
+      // dialog has no per-button hook, so the click is delegated while it is
+      // open and detached when it closes.
+      const onBaselineSave = async (event) => {
+        const button = event.target.closest("[data-setting-fingerprint-save]");
+        if (!button) return;
+        button.disabled = true;
+        try {
+          await postJson("/api/param_fingerprint/baseline", {});
+          const status = button.parentElement?.querySelector(".setting-fingerprint__status");
+          if (status) {
+            status.className = "setting-fingerprint__status setting-fingerprint__status--same";
+            status.textContent = getUIText("setting_fingerprint_same", "기준과 같아요");
+          }
+          button.remove();
+          showAppToast(getUIText("setting_fingerprint_saved", "지금 설정을 기준으로 저장했어요"));
+        } catch (err) {
+          button.disabled = false;
+          showAppToast(err?.message || getUIText("failed", "Failed"), { tone: "error" });
+        }
+      };
+      document.addEventListener("click", onBaselineSave);
+      try {
+        await openAppDialog({
+          mode: "alert",
+          title: getUIText("setting_fingerprint_title", "설정 코드"),
+          html: true,
+          messageHtml: summaryHtml
+            + `<div class="setting-fingerprint-history">`
+            + `<div class="setting-fingerprint-history__title">`
+            + `${escapeHtml(getUIText("setting_fingerprint_recent", "최근 바뀐 설정"))}</div>${historyHtml}</div>`,
+          confirmLabel: getUIText("ok", "OK"),
+        });
+      } finally {
+        document.removeEventListener("click", onBaselineSave);
+      }
+    } catch (e) {
+      showAppToast(e?.message || getUIText("failed", "Failed"), { tone: "error" });
+    }
   };
 }
 
@@ -2003,35 +2934,10 @@ if (btnSettingFabResetDefaults) {
   };
 }
 
-if (settingSearchBackdrop) {
-  settingSearchBackdrop.onclick = () => closeSettingSearchPanel({ syncHistory: true });
-}
-
-if (settingSearchForm) {
-  settingSearchForm.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const firstResult = settingSearchResults?.querySelector("button.setting-search-result");
-    if (firstResult) firstResult.click();
-  });
-}
-
-if (settingSearchInput) {
-  settingSearchInput.addEventListener("input", () => {
-    if (settingSearchDebounceTimer) clearTimeout(settingSearchDebounceTimer);
-    settingSearchDebounceTimer = window.setTimeout(() => {
-      settingSearchDebounceTimer = null;
-      renderSettingSearchResults(settingSearchInput.value);
-    }, 70);
-  });
-}
-
 window.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && settingSearchPanel && !settingSearchPanel.hidden) {
+  if (e.key === "Escape" && settingSearchPanelView.isOpen()) {
     closeSettingSearchPanel({ syncHistory: true });
     return;
-  }
-  if (e.key === "Escape") {
-    closeSettingProfileActionMenus();
   }
   if (e.key === "Escape" && settingFabMenuOpen) {
     closeSettingFabMenu();
@@ -2039,87 +2945,118 @@ window.addEventListener("keydown", (e) => {
 });
 
 document.addEventListener("pointerdown", (e) => {
-  if (!(e.target instanceof Element && e.target.closest(".setting-profile-action-menu"))) {
-    closeSettingProfileActionMenus();
+  if (settingFabMenuOpen && settingFabMenu && !settingFabMenu.contains(e.target)) {
+    closeSettingFabMenu();
   }
-  if (!settingFabMenuOpen || !settingFabMenu) return;
-  if (settingFabMenu.contains(e.target)) return;
-  closeSettingFabMenu();
 });
 
 window.addEventListener("carrot:pagechange", (event) => {
   if (event?.detail?.page !== "setting") {
-    closeSettingFabMenu();
     closeSettingProfileActionMenus();
+    closeSettingFabMenu();
   }
 });
 
-function updateSettingSubnavLayoutState() {
-  if (!settingSubnav || !settingSubnavWrap) {
-    syncSettingSubnavFixedOffset();
-    return;
+async function transitionSettingItemsContent(renderContent, direction = "forward") {
+  if (typeof renderContent !== "function") return false;
+
+  const reduceMotion = Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+  const canAnimate =
+    !window.__CARROT_WEB_BOOTSTRAPPING &&
+    !reduceMotion &&
+    !isCompactLandscapeMode() &&
+    !settingGroupTransitionLock &&
+    settingScreenHost &&
+    screenItems &&
+    screenItems.style.display !== "none" &&
+    !screenItems.classList.contains("hidden");
+
+  if (!canAnimate) {
+    if (screenItems && (screenItems.style.display === "none" || screenItems.classList.contains("hidden"))) {
+      showSettingScreen("items", false);
+    }
+    await renderContent();
+    return false;
   }
 
-  const maxScrollLeft = Math.max(settingSubnav.scrollWidth - settingSubnav.clientWidth, 0);
-  const isScrollable = maxScrollLeft > 4;
-  settingSubnavWrap.classList.toggle("is-scrollable", isScrollable);
-  syncSettingSubnavFixedOffset();
-}
+  settingGroupTransitionLock = true;
+  const snapshot = screenItems.cloneNode(true);
+  snapshot.classList.add("setting-screen-snapshot");
+  snapshot.querySelectorAll(".is-longpressing, .is-bouncing").forEach((el) => {
+    el.classList.remove("is-longpressing", "is-bouncing");
+  });
+  snapshot.setAttribute("aria-hidden", "true");
+  snapshot.style.pointerEvents = "none";
 
-function getCurrentSettingCategoryId() {
-  if (!Array.isArray(SETTINGS?.categories) || !SETTINGS.categories.length) return null;
-  const meta = (SETTINGS?.groups || []).find((g) => g.group === CURRENT_GROUP);
-  return meta?.category || null;
-}
+  try {
+    settingScreenHost.classList.add("setting-screen-transitioning");
+    document.getElementById("pageSetting")?.classList.add("setting-screen-transitioning");
+    settingScreenHost.appendChild(snapshot);
+    prepareSwipeFrame(settingScreenHost, snapshot);
+    snapshot.style.zIndex = "1";
+    screenItems.style.visibility = "hidden";
+    screenItems.style.pointerEvents = "none";
 
-function getSettingSubnavGroups() {
-  const all = getSettingGroupsForDisplay().filter((entry) =>
-    !isSettingProfilesDivider(entry) &&
-    !isSettingCategoryDivider(entry) &&
-    !isSettingFavoritesGroup(entry.group) &&
-    !isSettingProfileGroup(entry.group)
-  );
-  // 카테고리 모드: 서브내비(퀵링크)를 현재 카테고리의 그룹만으로 한정 → footprint 축소.
-  // 다른 카테고리는 뒤로가기(그룹목록)로 전환. CURRENT_GROUP 이 가상/없으면 전체 유지.
-  const catId = getCurrentSettingCategoryId();
-  if (catId) {
-    const scoped = all.filter((entry) => entry.category === catId);
-    if (scoped.length) return scoped;
+    await renderContent();
+
+    screenItems.querySelectorAll(".ui-stagger-item").forEach((el) => el.classList.remove("ui-stagger-item"));
+    screenItems.style.visibility = "";
+    const frame = prepareSwipeFrame(settingScreenHost, snapshot, screenItems);
+    if (!frame) {
+      resetPageRuntimeStyles(screenItems);
+      snapshot.remove();
+      settingScreenHost.classList.remove("setting-screen-transitioning");
+      document.getElementById("pageSetting")?.classList.remove("setting-screen-transitioning");
+      settingGroupTransitionLock = false;
+      return false;
+    }
+
+    applySwipeDrag(frame, 0, direction, false, { fade: false });
+    await new Promise((resolve) => {
+      settleSwipe(frame, direction, true, resolve, {
+        durationMs: SETTING_SCREEN_SLIDE_MS,
+        easing: SETTING_SCREEN_SLIDE_EASE,
+        fade: false,
+      });
+    });
+
+    clearPageTransitionClasses(screenItems);
+    resetPageRuntimeStyles(screenItems);
+    snapshot.remove();
+    settingScreenHost.style.minHeight = "";
+    settingScreenHost.classList.remove("setting-screen-transitioning");
+    document.getElementById("pageSetting")?.classList.remove("setting-screen-transitioning");
+    settingGroupTransitionLock = false;
+    scheduleSettingOverflowSync(screenItems);
+    return true;
+  } catch (e) {
+    clearPageTransitionClasses(screenItems);
+    resetPageRuntimeStyles(screenItems);
+    if (snapshot.parentElement) snapshot.remove();
+    if (settingScreenHost) {
+      settingScreenHost.style.minHeight = "";
+      settingScreenHost.classList.remove("setting-screen-transitioning");
+    }
+    document.getElementById("pageSetting")?.classList.remove("setting-screen-transitioning");
+    settingGroupTransitionLock = false;
+    throw e;
   }
-  return all;
-}
-
-function getSettingSubnavGroupIndex(group = CURRENT_GROUP) {
-  const groups = getSettingSubnavGroups();
-  return groups.findIndex((entry) => entry.group === group);
-}
-
-function getSettingSubnavShiftTarget(direction) {
-  const groups = getSettingSubnavGroups();
-  if (!groups.length) return null;
-
-  const currentIndex = Math.max(0, getSettingSubnavGroupIndex());
-  const delta = direction === "forward" ? SETTING_SUBNAV_PAGE_STEP : -SETTING_SUBNAV_PAGE_STEP;
-  const nextIndex = Math.max(0, Math.min(currentIndex + delta, groups.length - 1));
-
-  return {
-    currentIndex,
-    nextIndex,
-    group: groups[nextIndex]?.group || null,
-    reachedEdge: nextIndex === currentIndex,
-  };
-}
-
-function stripIdsFromClone(root) {
-  if (!root) return;
-  if (root.id) root.removeAttribute("id");
-  root.querySelectorAll("[id]").forEach((node) => node.removeAttribute("id"));
 }
 
 async function activateSettingGroup(group, pushHistory = true, options = {}) {
   if (!isCarrotSettingTabActive()) return;
+  if (
+    group === SETTING_INLINE_SEARCH_GROUP
+    && !isCompactLandscapeMode()
+    && typeof showSettingInlineSearchResultsInGroups === "function"
+  ) {
+    // Single-column layout: the search group is shown in place under its field.
+    await showSettingInlineSearchResultsInGroups();
+    return;
+  }
   const nextGroup = group || CURRENT_GROUP;
   const previousGroup = CURRENT_GROUP;
+  if (group === SETTING_INLINE_SEARCH_GROUP && CURRENT_SETTING_DETAIL) settingValueRepository.invalidateGroup(group);
   CURRENT_SETTING_DETAIL = null;
   const scrollMode = options.scrollMode || "top";
   const animateItems = options.animateItems !== false;
@@ -2134,12 +3071,13 @@ async function activateSettingGroup(group, pushHistory = true, options = {}) {
   }
 
   CURRENT_GROUP = group;
-  renderGroups({ animateGroups });
+  // 드릴인 시 그룹 목록을 재생성/재-stagger 하지 않는다 — 그 변화가 '슬라이드로 나가는 중인'
+  // 최상위 메뉴에 보여서 어색했다. 활성 표시만 제자리 갱신(reuse 경로)한다.
+  renderGroups({ animateGroups: false });
   if (isCompactLandscapeMode() && CURRENT_PAGE === "setting") {
     showSettingScreen("items", false);
     history.replaceState({ page: "setting", screen: "items", group: CURRENT_GROUP || null }, "");
     syncSettingGroupChrome(group);
-    if (typeof centerActiveSettingSubnavTab === "function") centerActiveSettingSubnavTab("auto");
     if (canReuseRenderedGroup) {
       requestAnimationFrame(() => {
         if (scrollMode === "restore") {
@@ -2160,13 +3098,12 @@ async function activateSettingGroup(group, pushHistory = true, options = {}) {
     return;
   }
 
-  showSettingScreen("items", pushHistory);
-  if (!pushHistory) {
-    history.replaceState({ page: "setting", screen: "items", group: CURRENT_GROUP || null }, "");
-  }
-  syncSettingGroupChrome(group);
-  if (typeof centerActiveSettingSubnavTab === "function") centerActiveSettingSubnavTab("auto");
   if (canReuseRenderedGroup) {
+    showSettingScreen("items", pushHistory);
+    if (!pushHistory) {
+      history.replaceState({ page: "setting", screen: "items", group: CURRENT_GROUP || null }, "");
+    }
+    syncSettingGroupChrome(group);
     requestAnimationFrame(() => {
       if (scrollMode === "restore") {
         setSettingItemsScrollTop(
@@ -2178,313 +3115,23 @@ async function activateSettingGroup(group, pushHistory = true, options = {}) {
     });
     return;
   }
+  // 단계 진입(items)은 좌우 슬라이드로만 보여준다 — 행별 세로 stagger 없이
+  // 한 덩어리로 슬라이드 인 (One UI). 세로 stagger 는 설정 첫 진입에서만.
   await renderItems(group, {
     scrollMode,
     scrollTop: options.scrollTop,
-    animateItems,
+    animateItems: false,
+    allowHidden: true,
   });
-}
-
-async function animateSettingGroupSwitch(group, direction = "forward") {
-  if (!group || group === CURRENT_GROUP) {
-    centerActiveSettingSubnavTab("smooth");
-    return;
+  showSettingScreen("items", pushHistory);
+  if (!pushHistory) {
+    history.replaceState({ page: "setting", screen: "items", group: CURRENT_GROUP || null }, "");
   }
-
-  if (settingGroupTransitionLock || !settingScreenHost || !screenItems || screenItems.style.display === "none") {
-    await activateSettingGroup(group, false);
-    return;
-  }
-
-  settingGroupTransitionLock = true;
-  if (typeof stopSettingSubnavMotion === "function") stopSettingSubnavMotion();
-
-  const snapshot = screenItems.cloneNode(true);
-  stripIdsFromClone(snapshot);
-  snapshot.setAttribute("aria-hidden", "true");
-  snapshot.style.pointerEvents = "none";
-
-  try {
-    settingScreenHost.appendChild(snapshot);
-    prepareSwipeFrame(settingScreenHost, snapshot);
-    screenItems.style.visibility = "hidden";
-    await activateSettingGroup(group, false);
-    screenItems.style.visibility = "";
-    const frame = prepareSwipeFrame(settingScreenHost, snapshot, screenItems);
-    if (!frame) {
-      snapshot.remove();
-      settingGroupTransitionLock = false;
-      return;
-    }
-
-    applySwipeDrag(frame, 0, direction);
-    settleSwipe(frame, direction, true, () => {
-      clearPageTransitionClasses(screenItems);
-      resetPageRuntimeStyles(screenItems);
-      if (snapshot.parentElement) snapshot.remove();
-      settingScreenHost.style.minHeight = "";
-      settingGroupTransitionLock = false;
-    });
-  } catch (e) {
-    screenItems.style.visibility = "";
-    if (snapshot.parentElement) snapshot.remove();
-    settingScreenHost.style.minHeight = "";
-    settingGroupTransitionLock = false;
-    throw e;
-  }
-}
-
-function getCenteredSettingSubnavGroup() {
-  if (!settingSubnav) return null;
-  const tabs = Array.from(settingSubnav.querySelectorAll(".setting-subnav__tab"));
-  if (!tabs.length) return null;
-
-  const viewport = settingSubnav.getBoundingClientRect();
-  const centerX = viewport.left + (viewport.width / 2);
-  let bestGroup = null;
-  let bestDistance = Number.POSITIVE_INFINITY;
-
-  tabs.forEach((tab) => {
-    const rect = tab.getBoundingClientRect();
-    const tabCenter = rect.left + (rect.width / 2);
-    const distance = Math.abs(tabCenter - centerX);
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      bestGroup = tab.dataset.group || null;
-    }
-  });
-
-  return bestGroup;
-}
-
-function centerActiveSettingSubnavTab(behavior = "smooth") {
-  if (!settingSubnav) return;
-  const activeTab = settingSubnav.querySelector(".setting-subnav__tab.is-active");
-  if (activeTab) {
-    const maxScrollLeft = Math.max(settingSubnav.scrollWidth - settingSubnav.clientWidth, 0);
-    const targetLeft = activeTab.offsetLeft - ((settingSubnav.clientWidth - activeTab.offsetWidth) / 2);
-    const nextLeft = Math.max(0, Math.min(targetLeft, maxScrollLeft));
-    settingSubnavProgrammaticScroll = true;
-    settingSubnav.scrollTo({ left: nextLeft, behavior });
-    window.setTimeout(() => {
-      settingSubnavProgrammaticScroll = false;
-      updateSettingSubnavLayoutState();
-    }, behavior === "smooth" ? 260 : 80);
-  }
-  updateSettingSubnavLayoutState();
-}
-
-function scheduleSettingSubnavFocus() {
-  if (settingSubnavFocusTimer) clearTimeout(settingSubnavFocusTimer);
-
-  requestAnimationFrame(() => centerActiveSettingSubnavTab("auto"));
-  settingSubnavFocusTimer = window.setTimeout(() => {
-    centerActiveSettingSubnavTab("auto");
-    settingSubnavFocusTimer = window.setTimeout(() => {
-      centerActiveSettingSubnavTab("auto");
-      settingSubnavFocusTimer = null;
-    }, 180);
-  }, 60);
-}
-
-function stopSettingSubnavMotion() {
-  if (settingSubnavSettleTimer) {
-    clearTimeout(settingSubnavSettleTimer);
-    settingSubnavSettleTimer = null;
-  }
-  if (settingSubnavFocusTimer) {
-    clearTimeout(settingSubnavFocusTimer);
-    settingSubnavFocusTimer = null;
-  }
-  if (!settingSubnav) return;
-
-  settingSubnavProgrammaticScroll = false;
-  settingSubnav.scrollTo({ left: settingSubnav.scrollLeft, behavior: "auto" });
-  updateSettingSubnavLayoutState();
-}
-
-function renderSettingSubnav() {
-  if (!settingSubnav) return;
-
-  const groups = getSettingSubnavGroups();
-  const signature = groups.map((entry) => `${entry.group}:${entry.count ?? ""}`).join("|");
-
-  if (settingSubnav.dataset.groupsSignature === signature && settingSubnav.children.length === groups.length) {
-    Array.from(settingSubnav.children).forEach((button, index) => {
-      const entry = groups[index];
-      button.className = "setting-subnav__tab";
-      if (isSettingFavoritesGroup(entry.group)) button.classList.add("setting-subnav__tab--favorites");
-      if (isSettingProfileGroup(entry.group)) button.classList.add("setting-subnav__tab--profile");
-      if (entry.group === CURRENT_GROUP) button.classList.add("is-active");
-      button.dataset.group = entry.group;
-      button.textContent = getSettingGroupLabel(entry.group);
-      button.onclick = () => selectGroup(entry.group, screenItems?.style.display === "none");
-    });
-    scheduleSettingSubnavFocus();
-    requestAnimationFrame(syncSettingSubnavFixedOffset);
-    return;
-  }
-
-  settingSubnav.innerHTML = "";
-  settingSubnav.dataset.groupsSignature = signature;
-
-  groups.forEach((entry) => {
-    const button = document.createElement("button");
-    button.className = "setting-subnav__tab";
-    if (isSettingFavoritesGroup(entry.group)) button.classList.add("setting-subnav__tab--favorites");
-    if (isSettingProfileGroup(entry.group)) button.classList.add("setting-subnav__tab--profile");
-    if (entry.group === CURRENT_GROUP) button.classList.add("is-active");
-    button.dataset.group = entry.group;
-    button.textContent = getSettingGroupLabel(entry.group);
-    button.type = "button";
-    button.onclick = () => selectGroup(entry.group, screenItems?.style.display === "none");
-    settingSubnav.appendChild(button);
-  });
-
-  scheduleSettingSubnavFocus();
-  requestAnimationFrame(syncSettingSubnavFixedOffset);
-}
-
-if (settingSubnav) {
-  settingSubnav.addEventListener("scroll", () => {
-    updateSettingSubnavLayoutState();
-    if (settingSubnavProgrammaticScroll) return;
-
-    if (settingSubnavSettleTimer) clearTimeout(settingSubnavSettleTimer);
-    settingSubnavSettleTimer = window.setTimeout(() => {
-      settingSubnavSettleTimer = null;
-      const centeredGroup = getCenteredSettingSubnavGroup();
-      if (!centeredGroup) return;
-      if (centeredGroup !== CURRENT_GROUP) {
-        selectGroup(centeredGroup, false);
-        return;
-      }
-      centerActiveSettingSubnavTab("smooth");
-    }, 120);
-  }, { passive: true });
-  window.addEventListener("resize", () => requestAnimationFrame(updateSettingSubnavLayoutState));
-  window.addEventListener("orientationchange", () => {
-    window.setTimeout(syncSettingSubnavFixedOffset, 80);
-  }, { passive: true });
-}
-
-if (settingSubnavWrap) {
-  if (window.ResizeObserver) {
-    const settingSubnavResizeObserver = new ResizeObserver(() => syncSettingSubnavFixedOffset());
-    settingSubnavResizeObserver.observe(settingSubnavWrap);
-  }
-
-  let gesture = null;
-
-  settingSubnavWrap.addEventListener("touchstart", (e) => {
-    if (CURRENT_PAGE === "setting") {
-      gesture = null;
-      return;
-    }
-    if (
-      e.touches.length !== 1 ||
-      CURRENT_PAGE !== "setting" ||
-      !screenItems ||
-      screenItems.style.display === "none"
-    ) {
-      gesture = null;
-      return;
-    }
-
-    const touch = e.touches[0];
-    gesture = {
-      dragging: false,
-      startX: touch.clientX,
-      startY: touch.clientY,
-      dx: 0,
-      velocity: 0,
-      lastX: touch.clientX,
-      lastTime: performance.now(),
-    };
-  }, { passive: true });
-
-  settingSubnavWrap.addEventListener("touchmove", (e) => {
-    if (CURRENT_PAGE === "setting") {
-      gesture = null;
-      return;
-    }
-    if (!gesture || e.touches.length !== 1) return;
-
-    const touch = e.touches[0];
-    const dx = touch.clientX - gesture.startX;
-    const dy = touch.clientY - gesture.startY;
-
-    if (!gesture.dragging) {
-      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
-      if (Math.abs(dy) > Math.abs(dx) * 0.9) {
-        gesture = null;
-        return;
-      }
-      gesture.dragging = true;
-    }
-
-    e.preventDefault();
-
-    const now = performance.now();
-    const dt = Math.max(now - gesture.lastTime, 1);
-    gesture.velocity = (touch.clientX - gesture.lastX) / dt;
-    gesture.lastX = touch.clientX;
-    gesture.lastTime = now;
-    gesture.dx = dx;
-  }, { passive: false });
-
-  settingSubnavWrap.addEventListener("touchend", () => {
-    if (CURRENT_PAGE === "setting") {
-      gesture = null;
-      return;
-    }
-    if (!gesture) return;
-    if (!gesture.dragging) {
-      gesture = null;
-      return;
-    }
-
-    const dx = gesture.dx;
-    const direction = dx < 0 ? "forward" : "backward";
-    const velocityOk =
-      (direction === "forward" && gesture.velocity < -SWIPE_VELOCITY_THRESHOLD) ||
-      (direction === "backward" && gesture.velocity > SWIPE_VELOCITY_THRESHOLD);
-    const shouldShift = Math.abs(dx) > 48 || velocityOk;
-    const shiftTarget = shouldShift ? getSettingSubnavShiftTarget(direction) : null;
-
-    gesture = null;
-
-    if (!shouldShift || !shiftTarget) {
-      centerActiveSettingSubnavTab("smooth");
-      return;
-    }
-
-    if (typeof stopSettingSubnavMotion === "function") stopSettingSubnavMotion();
-
-    if (direction === "backward" && shiftTarget.reachedEdge) {
-      history.back();
-      return;
-    }
-
-    if (direction === "forward" && shiftTarget.reachedEdge) {
-      showPage("tools", true, getSwipeTransition(CURRENT_PAGE, "tools"));
-      return;
-    }
-
-    if (shiftTarget.group && shiftTarget.group !== CURRENT_GROUP) {
-      animateSettingGroupSwitch(shiftTarget.group, direction).catch((e) => console.log("[SettingSubnav] switch failed:", e));
-      return;
-    }
-
-    centerActiveSettingSubnavTab("smooth");
-  }, { passive: true });
-
-  settingSubnavWrap.addEventListener("touchcancel", () => {
-    gesture = null;
-  }, { passive: true });
+  syncSettingGroupChrome(group);
 }
 
 function selectGroup(group, pushHistory = true) {
+  exitSettingInlineSearchSurface();
   const shouldPush = pushHistory && !(isCompactLandscapeMode() && CURRENT_PAGE === "setting");
   const options = (isCompactLandscapeMode() && CURRENT_PAGE === "setting")
     ? { animateGroups: false }
@@ -2492,34 +3139,63 @@ function selectGroup(group, pushHistory = true) {
   activateSettingGroup(group, shouldPush, options).catch((e) => console.log("[Setting] selectGroup failed:", e));
 }
 
+function bindSettingProfileSectionToggle(rendered, stateKey) {
+  const { section, header } = rendered || {};
+  if (!section || !header) return;
+  header.onclick = () => {
+    const nextExpanded = section.classList.contains("is-collapsed");
+    section.classList.remove("is-expanding", "is-collapsing");
+    if (section.__settingProfileMotionTimer) {
+      window.clearTimeout(section.__settingProfileMotionTimer);
+    }
+    void section.offsetWidth;
+    section.classList.toggle("is-collapsed", !nextExpanded);
+    section.classList.add(nextExpanded ? "is-expanding" : "is-collapsing");
+    settingProfileSectionExpandedState.set(stateKey, nextExpanded);
+    header.setAttribute("aria-expanded", nextExpanded ? "true" : "false");
+    section.__settingProfileMotionTimer = window.setTimeout(() => {
+      section.classList.remove("is-expanding", "is-collapsing");
+      section.__settingProfileMotionTimer = null;
+    }, 280);
+  };
+}
+
 async function renderItems(group, options = {}) {
   if (!isCarrotSettingTabActive()) return;
   const meta = document.getElementById("groupMeta");
-  const itemsBox = document.getElementById("items");
+  // Search results render into the in-place surface when the caller passes a
+  // container (single-column layout); everything else owns the items screen.
+  const itemsBox = options.container || document.getElementById("items");
   const renderToken = ++settingRenderToken;
+  if (!options.container) closeSettingSheet({ returnFocus: false });
   const detailName = String(options.detailName || "").trim();
   const detailMode = Boolean(detailName);
   const scrollMode = options.scrollMode || "top";
   const animateItems = options.animateItems !== false;
+  const allowHidden = options.allowHidden === true;
   const requestedScrollTop = Number.isFinite(options.scrollTop) ? options.scrollTop : null;
-  itemsBox.innerHTML = "";
-  delete itemsBox.dataset.renderedGroup;
-  delete itemsBox.dataset.renderedDetail;
-  renderSettingSubnav();
+  destroySettingProfileActionMenus();
 
   const allEntries = getSettingItemEntriesForGroup(group);
   const detailEntry = detailMode ? getSettingDetailEntry(group, detailName) : null;
-  const entries = detailMode ? (detailEntry ? [detailEntry] : []) : allEntries;
+  const entries = detailMode ? (detailEntry ? getSettingDetailEntries(group, detailName) : []) : allEntries;
   const list = entries.map((entry) => entry.item);
   const profile = getSettingProfileByGroup(group);
   if (screenItems) screenItems.classList.toggle("setting-screen-items--profile", Boolean(profile));
   if (screenItems) screenItems.classList.toggle("setting-screen-items--detail", detailMode);
   CURRENT_SETTING_DETAIL = detailMode ? detailName : null;
-  if (meta) meta.textContent = `${group} / ${detailMode ? "1" : list.length}`;
   const groupLabel = getSettingGroupLabel(group);
   const detailTitle = detailMode && list[0] ? getSettingDetailTitle(list[0]) : "";
+  if (group === SETTING_INLINE_SEARCH_GROUP) {
+    history.replaceState({ ...history.state, inlineSearchQuery: settingInlineSearchQuery }, "");
+  }
   settingTitle.textContent = (UI_STRINGS[LANG].setting || "Setting") + " - " + (detailTitle || groupLabel);
   setSettingItemsTitle(detailTitle || groupLabel);
+  if (meta) {
+    meta.classList.remove("setting-profile-meta");
+    meta.textContent = group === SETTING_INLINE_SEARCH_GROUP && !detailMode ? getSettingInlineSearchCountLabel()
+      : profile && !detailMode ? "" : `${group} / ${detailMode ? "1" : list.length}`;
+  }
 
   let values = {};
   try {
@@ -2531,169 +3207,116 @@ async function renderItems(group, options = {}) {
     values = {};
   }
 
-  if (renderToken !== settingRenderToken || CURRENT_GROUP !== group || !isCarrotSettingTabActive() || screenItems?.style.display === "none") {
+  if (
+    renderToken !== settingRenderToken ||
+    CURRENT_GROUP !== group ||
+    !isCarrotSettingTabActive() ||
+    (!allowHidden && screenItems?.style.display === "none")
+  ) {
     return;
   }
 
+  // Clear only once the fresh values are ready: the inline search re-enters
+  // here on every debounced keystroke, and emptying the list up front made
+  // each keystroke flash like a full refresh.
+  itemsBox.innerHTML = "";
+  itemsBox.classList.remove("setting-items--changed-only");
+  delete itemsBox.dataset.settingList;
+  delete itemsBox.dataset.renderedGroup;
+  delete itemsBox.dataset.renderedDetail;
+  itemsBox.dataset.renderedSearchQuery = group === SETTING_INLINE_SEARCH_GROUP ? settingInlineSearchQuery : "";
+
   if (!list.length && detailMode) {
-    const empty = document.createElement("div");
-    empty.className = "setting-favorites-empty";
-    const emptyTitle = document.createElement("div");
-    emptyTitle.className = "setting-favorites-empty__title";
-    emptyTitle.textContent = getUIText("setting_not_found", "Setting not found");
-    const emptyDesc = document.createElement("div");
-    emptyDesc.className = "setting-favorites-empty__desc";
-    emptyDesc.textContent = detailName;
-    empty.appendChild(emptyTitle);
-    empty.appendChild(emptyDesc);
-    itemsBox.appendChild(empty);
+    settingViewRuntime.renderEmptyState(itemsBox, {
+      title: getUIText("setting_not_found", "Setting not found"),
+      description: detailName,
+    });
     itemsBox.dataset.renderedGroup = group;
+    if (itemsBox.id === "items") syncSettingItemsSubtitle(itemsBox);
     itemsBox.dataset.renderedDetail = detailName;
     requestAnimationFrame(resetSettingItemsViewport);
     return;
   }
 
   if (!list.length && isSettingFavoritesGroup(group)) {
-    const empty = document.createElement("div");
-    empty.className = "setting-favorites-empty";
-    const emptyTitle = document.createElement("div");
-    emptyTitle.className = "setting-favorites-empty__title";
-    emptyTitle.textContent = getUIText("setting_favorites_empty_title", "No favorites");
-    const emptyDesc = document.createElement("div");
-    emptyDesc.className = "setting-favorites-empty__desc";
-    emptyDesc.textContent = getUIText(
-      "setting_favorites_empty_desc",
-      "Long press a setting to add it. Long press again to remove it.",
-    );
-    empty.appendChild(emptyTitle);
-    empty.appendChild(emptyDesc);
-    itemsBox.appendChild(empty);
+    settingViewRuntime.renderEmptyState(itemsBox, {
+      title: getUIText("setting_favorites_empty_title", "No favorites"),
+      description: getUIText(
+        "setting_favorites_empty_desc",
+        "Long press a setting to add it. Long press again to remove it.",
+      ),
+    });
     itemsBox.dataset.renderedGroup = group;
+    if (itemsBox.id === "items") syncSettingItemsSubtitle(itemsBox);
     requestAnimationFrame(resetSettingItemsViewport);
     return;
   }
 
   if (profile && !detailMode) appendSettingProfileHeader(profile, itemsBox);
+  if (!detailMode && list.length > 1) appendSettingListFilter(itemsBox);
 
-  const profileSectionCounts = new Map();
-  if (profile) {
-    entries.forEach((entry) => {
-      profileSectionCounts.set(entry.group, (profileSectionCounts.get(entry.group) || 0) + 1);
+  if (!list.length && group === SETTING_INLINE_SEARCH_GROUP) {
+    settingViewRuntime.renderEmptyState(itemsBox, {
+      title: getUIText("setting_search_empty", "No matching settings found."),
+      description: getUIText("setting_inline_search_hint", "Search names, descriptions and groups · Up to 20 results"),
     });
-  }
-  let lastProfileGroup = "";
-  let currentProfileSectionBody = null;
-  let lastCategorySectionKey = null;
-  let currentCategoryCardBody = null;
-
-  // 즐겨찾기도 다른 하위메뉴와 같은 카드 박스(공통분모: setting-section-block +
-  // setting-group-card)에 담는다. 즐겨찾기는 소-섹션이 섞여 있으므로 단일 카드 1개로.
-  if (!detailMode && isSettingFavoritesGroup(group) && list.length) {
-    const favBlock = document.createElement("section");
-    favBlock.className = animateItems ? "setting-section-block ui-stagger-item" : "setting-section-block";
-    if (animateItems) favBlock.style.setProperty("--i", "1");
-    const favCard = document.createElement("div");
-    favCard.className = "setting-group-card";
-    const favBody = document.createElement("div");
-    favBody.className = "setting-group-card__body";
-    favCard.appendChild(favBody);
-    favBlock.appendChild(favCard);
-    itemsBox.appendChild(favBlock);
-    currentCategoryCardBody = favBody;
+    itemsBox.dataset.renderedGroup = group;
+    if (itemsBox.id === "items") syncSettingItemsSubtitle(itemsBox);
+    requestAnimationFrame(resetSettingItemsViewport);
+    return;
   }
 
-  list.forEach((p, index) => {
+  // Keep layout decisions independent from row controls: the plan opens a new
+  // detail/favorites/category/profile container only where the structure changes.
+  const itemLayout = settingViewRuntime.createItemLayoutPlan({
+    entries,
+    group,
+    detailMode,
+    profile,
+    favoriteMode: isSettingFavoritesGroup(group),
+    searchMode: group === SETTING_INLINE_SEARCH_GROUP,
+    getItemContextLabel: (originGroup, item) => getSettingDerivedModel().getItemContextLabel(originGroup, item),
+    getSectionLabel: settingNodeLabel,
+    getGroupLabel: getSettingGroupLabel,
+    getProfileSectionExpanded: (stateKey) => settingProfileSectionExpandedState.has(stateKey)
+      ? settingProfileSectionExpandedState.get(stateKey)
+      : true,
+  });
+  let currentItemContainer = itemsBox;
+
+  itemLayout.rows.forEach((rowPlan) => {
+    const { item: p, index, originGroup } = rowPlan;
     const name = p.name;
-    const originGroup = entries[index]?.group || group;
     getSettingUnitIndex(name);
 
-    // 카테고리 모드: 소-섹션마다 카드(그룹박스) 생성 (프로필/즐겨찾기 뷰 제외).
-    // 라벨이 있으면 카드 제목으로, 없으면(단일 직속 섹션) 제목 없는 카드.
-    if (!detailMode && !profile && !isSettingFavoritesGroup(group) && p.__section) {
-      const secKey = p.__section.id || "";
-      if (secKey !== lastCategorySectionKey) {
-        lastCategorySectionKey = secKey;
-        const sectionBlock = document.createElement("section");
-        sectionBlock.className = animateItems ? "setting-section-block ui-stagger-item" : "setting-section-block";
-        if (animateItems) sectionBlock.style.setProperty("--i", String(Math.min(index + 1, 14)));
-        const cardLabel = settingNodeLabel(p.__section);
-        if (cardLabel) {
-          const cardTitle = document.createElement("div");
-          cardTitle.className = "setting-group-card__title";
-          cardTitle.textContent = cardLabel;
-          sectionBlock.appendChild(cardTitle);
-        }
-        const card = document.createElement("div");
-        card.className = "setting-group-card";
-        const cardBody = document.createElement("div");
-        cardBody.className = "setting-group-card__body";
-        card.appendChild(cardBody);
-        sectionBlock.appendChild(card);
-        itemsBox.appendChild(sectionBlock);
-        currentCategoryCardBody = cardBody;
+    if (rowPlan.section) {
+      const renderedSection = settingViewRuntime.appendItemSection(itemsBox, rowPlan.section, {
+        animate: animateItems,
+      });
+      currentItemContainer = renderedSection?.body || itemsBox;
+      if (rowPlan.section.kind === "profile") {
+        bindSettingProfileSectionToggle(renderedSection, rowPlan.section.key);
       }
-    }
-
-    if (!detailMode && profile && originGroup !== lastProfileGroup) {
-      lastProfileGroup = originGroup;
-      const section = document.createElement("div");
-      section.className = animateItems ? "setting-profile-section ui-stagger-item" : "setting-profile-section";
-      if (animateItems) section.style.setProperty("--i", String(Math.min(index + 1, 14)));
-      const stateKey = `${profile.id}:${originGroup}`;
-      const expanded = settingProfileSectionExpandedState.has(stateKey)
-        ? settingProfileSectionExpandedState.get(stateKey)
-        : true;
-      const sectionLabel = getSettingGroupLabel(originGroup);
-      const sectionCount = profileSectionCounts.get(originGroup) || 0;
-      section.classList.toggle("is-collapsed", !expanded);
-
-      const header = document.createElement("button");
-      header.type = "button";
-      header.className = "setting-profile-section__header";
-      header.setAttribute("aria-expanded", expanded ? "true" : "false");
-      header.innerHTML = `
-        <span class="setting-profile-section__label">${settingsDiffEscape(sectionLabel)}</span>
-        <span class="setting-profile-section__count">${settingsDiffEscape(sectionCount)}</span>
-        <svg class="setting-profile-section__chevron" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-          <path d="m6 9 6 6 6-6"></path>
-        </svg>
-      `;
-      const body = document.createElement("div");
-      body.className = "setting-profile-section__body";
-      const bodyInner = document.createElement("div");
-      bodyInner.className = "setting-profile-section__bodyInner";
-      header.onclick = () => {
-        const wasCollapsed = section.classList.contains("is-collapsed");
-        const nextExpanded = wasCollapsed;
-        section.classList.remove("is-expanding", "is-collapsing");
-        if (section.__settingProfileMotionTimer) {
-          window.clearTimeout(section.__settingProfileMotionTimer);
-        }
-        void section.offsetWidth;
-        section.classList.toggle("is-collapsed", !nextExpanded);
-        section.classList.add(nextExpanded ? "is-expanding" : "is-collapsing");
-        settingProfileSectionExpandedState.set(stateKey, nextExpanded);
-        header.setAttribute("aria-expanded", nextExpanded ? "true" : "false");
-        section.__settingProfileMotionTimer = window.setTimeout(() => {
-          section.classList.remove("is-expanding", "is-collapsing");
-          section.__settingProfileMotionTimer = null;
-        }, 280);
-      };
-      body.appendChild(bodyInner);
-      section.appendChild(header);
-      section.appendChild(body);
-      itemsBox.appendChild(section);
-      currentProfileSectionBody = bodyInner;
     }
 
     const title = formatItemText(p, "title", "etitle", "");
     const descr = formatItemText(p, "descr", "edescr", "");
+    const rangeMeta = formatSettingRangeMeta(p);
+    const rangeMetaHtml = rangeMeta
+      ? `<div class="muted setting-range-meta">${escapeHtml(rangeMeta)}</div>`
+      : "";
 
     const el = document.createElement("div");
     el.className = animateItems ? "setting ui-stagger-item" : "setting";
+    if (!detailMode) el.classList.add("setting--row");
     if (animateItems) el.style.setProperty("--i", String(index));
     el.dataset.settingName = name;
     el.dataset.settingGroup = originGroup;
+    if (detailMode && p.detail_parent) {
+      el.dataset.detailParent = p.detail_parent;
+      el.dataset.detailSection = p.detail_section || "";
+      el.classList.add("setting--detail-child");
+    }
     el.classList.toggle("is-favorite", isSettingFavorite(name));
 
     const top = document.createElement("div");
@@ -2701,141 +3324,205 @@ async function renderItems(group, options = {}) {
 
     const left = document.createElement("div");
     left.className = "setting-copy";
-    left.innerHTML = `
+    // A "risk" field on the parameter (carrot_settings.json) renders a warning
+    // badge next to its title — declared in data, so no code change is needed
+    // to mark a parameter risky.
+    const riskBadge = carrotSettingsRuntime.risk.renderBadge(p, { escape: escapeHtml, text: getUIText });
+    const defaultText = formatSettingDisplayValue(p, p.default);
+    left.innerHTML = detailMode ? `
       <div class="setting-title-row">
         ${settingMarqueeHtml(title, "title")}
+        ${riskBadge}
         ${renderSettingFavoriteMark(name)}
       </div>
       ${settingMarqueeHtml(name, "name")}
-      <div class="muted mt-sm">
-        min=${p.min}, max=${p.max}, default=${p.default}
+      ${rangeMetaHtml}
+    ` : `
+      <div class="setting-title-row">
+        ${settingMarqueeHtml(settingListTitle(p, title), "title")}
+        ${riskBadge}
+        ${renderSettingFavoriteMark(name)}
       </div>
     `;
 
     const controlConfig = getSettingControlConfig(p);
-    const compactNumeric = !detailMode && controlConfig.kind === "slider";
-    const ctrl = document.createElement("div");
-    ctrl.className = `ctrl ctrl--${compactNumeric ? "value" : controlConfig.kind}`;
+    const compactNumeric = controlConfig.kind === "slider";
+    let controlKind = compactNumeric ? "stepper" : controlConfig.kind;
+    // In the list every choice is picked in the value sheet, where the options can be listed in full.
+    if (!detailMode && controlKind === "select") controlKind = "segmented";
+    top.classList.toggle("settingTop--choices", controlKind === "segmented" && Boolean(p.options));
+    // The markup comes from the shared component; this file keeps the wiring.
+    const control = window.CarrotUI.settingRow.createControl({
+      document,
+      kind: controlKind,
+      label: title || name,
+      valueLabel: getUIText("setting_value_edit", "Edit value"),
+      previousLabel: getUIText("setting_value_previous", "Previous value"),
+      nextLabel: getUIText("setting_value_next", "Next value"),
+      optionValues: controlKind === "segmented" ? getSettingOptionValues(name, controlConfig) : [],
+      optionLabel: (optionValue) => getSettingOptionLabel(name, optionValue),
+      min: controlConfig.min,
+      max: controlConfig.max,
+      step: controlConfig.unit,
+    });
 
-    const val = document.createElement("button");
-    val.type = "button";
-    val.className = compactNumeric ? "pill val setting-value-compact" : "pill val";
-    val.setAttribute("aria-label", compactNumeric
-      ? getUIText("setting_value_detail", "Open detail")
-      : getUIText("setting_value_edit", "Edit value"));
+    const ctrl = control.ctrl;
+    const val = control.value;
+    const btnMinus = control.minusButton;
+    const btnPlus = control.plusButton;
+    const unitBtn = control.unitButton;
+    const sliderInput = control.sliderInput;
+    const toggleInput = control.toggleInput;
+    const selectInput = control.selectInput;
+    const segmentGroup = control.segmentGroup;
+    const segmentButtons = control.segmentButtons;
+    if (unitBtn) setSettingUnitButtonLabel(unitBtn, name);
 
-    let btnMinus = null;
-    let btnPlus = null;
-    let unitBtn = null;
-    let sliderInput = null;
-    let toggleInput = null;
-    let selectInput = null;
-    const segmentButtons = [];
-
-    if (controlConfig.kind === "toggle") {
-      const switchLabel = document.createElement("label");
-      switchLabel.className = "setting-switch";
-      toggleInput = document.createElement("input");
-      toggleInput.type = "checkbox";
-      toggleInput.className = "setting-switch__input";
-      toggleInput.setAttribute("aria-label", title || name);
-      const switchTrack = document.createElement("span");
-      switchTrack.className = "setting-switch__track";
-      switchLabel.appendChild(toggleInput);
-      switchLabel.appendChild(switchTrack);
-      ctrl.appendChild(switchLabel);
-      ctrl.appendChild(val);
-    } else if (controlConfig.kind === "segmented") {
-      const segmentWrap = document.createElement("div");
-      segmentWrap.className = "setting-segments";
-      getSettingOptionValues(controlConfig).forEach((optionValue) => {
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "setting-segment";
-        button.dataset.value = String(optionValue);
-        button.textContent = getSettingOptionLabel(name, optionValue);
-        button.setAttribute("aria-pressed", "false");
-        segmentButtons.push(button);
-        segmentWrap.appendChild(button);
-      });
-      ctrl.appendChild(segmentWrap);
-      ctrl.appendChild(val);
-    } else if (controlConfig.kind === "select") {
-      selectInput = document.createElement("button");
-      selectInput.type = "button";
-      selectInput.className = "setting-select setting-select--button";
-      selectInput.setAttribute("aria-label", title || name);
-      selectInput.setAttribute("aria-haspopup", "dialog");
-      ctrl.appendChild(selectInput);
-      ctrl.appendChild(val);
-    } else if (compactNumeric) {
-      btnMinus = document.createElement("button");
-      btnMinus.type = "button";
-      btnMinus.className = "smallBtn setting-value-arrow setting-value-arrow--prev";
-      btnMinus.textContent = "-";
-      btnMinus.setAttribute("aria-label", getUIText("setting_value_previous", "Previous value"));
-
-      btnPlus = document.createElement("button");
-      btnPlus.type = "button";
-      btnPlus.className = "smallBtn setting-value-arrow setting-value-arrow--next";
-      btnPlus.textContent = "+";
-      btnPlus.setAttribute("aria-label", getUIText("setting_value_next", "Next value"));
-
-      unitBtn = document.createElement("button");
-      unitBtn.type = "button";
-      unitBtn.className = "setting-unit-cycle";
-      setSettingUnitButtonLabel(unitBtn, name, p);
-
-      ctrl.appendChild(btnMinus);
-      ctrl.appendChild(val);
-      ctrl.appendChild(btnPlus);
-    } else {
-      const sliderWrap = document.createElement("div");
-      sliderWrap.className = "setting-slider";
-      sliderInput = document.createElement("input");
-      sliderInput.type = "range";
-      sliderInput.className = "setting-slider__input";
-      sliderInput.min = String(controlConfig.min);
-      sliderInput.max = String(controlConfig.max);
-      sliderInput.step = String(controlConfig.unit);
-      sliderInput.setAttribute("aria-label", title || name);
-      sliderWrap.appendChild(sliderInput);
-
-      btnMinus = document.createElement("button");
-      btnMinus.type = "button";
-      btnMinus.className = "smallBtn setting-step setting-step--minus";
-      btnMinus.textContent = "-";
-
-      btnPlus = document.createElement("button");
-      btnPlus.type = "button";
-      btnPlus.className = "smallBtn setting-step setting-step--plus";
-      btnPlus.textContent = "+";
-
-      unitBtn = document.createElement("button");
-      unitBtn.type = "button";
-      unitBtn.className = "setting-unit-cycle";
-      setSettingUnitButtonLabel(unitBtn, name, p);
-
-      ctrl.appendChild(sliderWrap);
-      ctrl.appendChild(btnMinus);
-      ctrl.appendChild(val);
-      ctrl.appendChild(btnPlus);
-    }
+    const popularEntry = getSettingPopularDisplayEntry(p, getSettingPopularValue(name));
+    const popularText = renderSettingPopularChipText(p, popularEntry);
+    const popularHtml = renderSettingPopularChipHtml(p, popularEntry);
 
     top.appendChild(left);
-    top.appendChild(ctrl);
+    if (detailMode || controlKind === "toggle") {
+      top.appendChild(ctrl);
+    } else {
+      const rowValue = document.createElement("div");
+      rowValue.className = "setting-row-value";
+      rowValue.innerHTML = `<span class="setting-row-value__text"></span>
+        <span class="setting-row-value__default">${escapeHtml(getUIText("setting_default_short", "Default"))}
+          ${escapeHtml(formatSettingRowValue(p, p.default))}</span>`;
+      top.appendChild(rowValue);
+      const holder = document.createElement("div");
+      holder.className = "setting-row-ctrl-holder";
+      holder.hidden = true;
+      holder.appendChild(ctrl);
+      el.appendChild(holder);
+    }
 
     const d = document.createElement("div");
-    d.className = "descr";
+    d.className = detailMode ? "descr" : "descr setting-row-descr";
     d.textContent = descr;
 
-    el.appendChild(top);
-    el.appendChild(d);
+    el.insertBefore(top, el.firstChild);
+    if (detailMode) el.appendChild(d);
+
+    const popularTopValues = Array.isArray(popularEntry?.top_values) ? popularEntry.top_values : [];
+    let contextPanel = null;
+    let popularDetail = null;
+    let historyBlock = null;
+    let historyFullBlock = null;
+    if (detailMode && index === 0) {
+      contextPanel = settingContextRuntime.create({
+        document,
+        text: getUIText,
+        locale: settingDocumentationRuntime.normalizeLanguage(LANG),
+      });
+      if (popularTopValues.length) {
+        popularDetail = document.createElement("div");
+        popularDetail.className = "setting-popular-detail-block";
+        popularDetail.innerHTML = renderSettingPopularDetailHtml(p, popularEntry);
+        contextPanel.setContent("popular", popularDetail);
+      } else {
+        contextPanel.setEmpty(
+          "popular",
+          getUIText("setting_context_popular_empty", "No popular-value data is available yet."),
+        );
+      }
+
+      historyBlock = document.createElement("div");
+      historyBlock.className = "setting-history-detail-block";
+      historyFullBlock = document.createElement("div");
+      historyFullBlock.className = "setting-history-detail-block";
+      if (profile) {
+        contextPanel.setEmpty(
+          "history",
+          getUIText("setting_context_history_empty", "No changes have been recorded yet."),
+        );
+      } else {
+        contextPanel.setLoading(
+          "history",
+          getUIText("setting_context_loading", "Loading..."),
+        );
+      }
+    }
+
+    // Footer actions row: optional unit-cycle (배율) plus a reset-to-default
+    // (기본값) button on every item. Pressing 기본값 confirms then restores
+    // the param to its declared default. commitSettingValue / normalizeSettingValue
+    // are hoisted function declarations below, so referencing them here is fine.
+    const actions = document.createElement("div");
+    actions.className = "setting-actions";
+    if (!detailMode && popularText && popularHtml) {
+      const popularChip = document.createElement("span");
+      popularChip.className = "setting-popular-value-chip";
+      popularChip.innerHTML = popularHtml;
+      popularChip.setAttribute("aria-label", popularText);
+      actions.appendChild(popularChip);
+    }
     if (unitBtn) {
       el.classList.add("setting--has-unit-cycle");
-      el.appendChild(unitBtn);
+      actions.appendChild(unitBtn);
     }
-    (currentProfileSectionBody || currentCategoryCardBody || itemsBox).appendChild(el);
+    if (name === "SoundLanguageSetting") {
+      const sampleBtn = document.createElement("button");
+      sampleBtn.type = "button";
+      sampleBtn.className = "setting-default-reset";
+      sampleBtn.textContent = getUIText("sound_sample_play", "Sample");
+      sampleBtn.setAttribute("aria-label", getUIText("sound_sample_play", "Sample"));
+      sampleBtn.onclick = async (event) => {
+        event.stopPropagation();
+        try {
+          await playSoundLanguageSample(val.dataset.rawValue ?? p.default);
+        } catch (e) {
+          showAppToast(e?.message || getUIText("failed", "Failed"), { tone: "error" });
+        }
+      };
+      actions.appendChild(sampleBtn);
+    }
+    const defaultBtn = document.createElement("button");
+    defaultBtn.type = "button";
+    defaultBtn.className = "setting-default-reset setting-reset-default";
+    defaultBtn.textContent = getUIText("setting_reset_default", "Default");
+    defaultBtn.setAttribute("aria-label", getUIText("setting_reset_default_aria", "Reset to default"));
+    const resetToDefault = async (event) => {
+      event.stopPropagation();
+      const normalizedDefault = normalizeSettingValue(p.default);
+      const target = normalizedDefault === null ? p.default : normalizedDefault;
+      const current = val.dataset.committedValue ?? val.dataset.rawValue;
+      if (String(target) === String(current)) {
+        showAppToast(getUIText("setting_already_default", "Already at default"));
+        return;
+      }
+      const ok = await appConfirm(
+        getUIText("setting_reset_default_confirm", "Reset to default ({value})?", {
+          value: formatSettingDisplayValue(p, target),
+        }),
+        {
+          title: getUIText("setting_reset_default_title", "Reset to default"),
+          confirmLabel: getUIText("ok", "OK"),
+          cancelLabel: getUIText("cancel", "Cancel"),
+        },
+      );
+      if (!ok) return;
+      await commitSettingValue(target);
+      showAppToast(getUIText("setting_reset_default_done", "Restored to default"));
+    };
+    defaultBtn.onclick = resetToDefault;
+    actions.appendChild(defaultBtn);
+    if (detailMode) {
+      // The list keeps rows to one line; unit steps, popular values and the reset button live on the detail screen.
+      el.classList.add("setting--has-actions");
+      el.appendChild(actions);
+    }
+
+    currentItemContainer.appendChild(el);
+    if (contextPanel) {
+      // The setting control and its supplementary information are independent
+      // surfaces. Keep the context panel outside the setting card so the DOM
+      // structure matches the visual hierarchy at every viewport size.
+      itemsBox.appendChild(contextPanel.root);
+      loadSettingDocumentationPanel(contextPanel, name, renderToken);
+    }
 
     const cur = (name in values) ? values[name] : p.default;
     syncSettingControlState(el, cur);
@@ -2845,29 +3532,90 @@ async function renderItems(group, options = {}) {
       const text = String(raw).trim();
       if (!text) return null;
 
+      if (name === "SoundLanguageSetting") {
+        const values = getSettingOptionValues(name, controlConfig);
+        const matched = values.find((value) => String(value).toLowerCase() === text.toLowerCase());
+        return matched || null;
+      }
+
       const num = Number(text);
       if (!Number.isFinite(num)) return null;
 
       const min = Number(p.min);
       const max = Number(p.max);
-      if (getSettingDecimalUnit(p)) {
-        // a decimal ratio: out of range is a mistake (70 meant as 70%), not something to clamp to the nearest end
-        if (num < min || num > max) return null;
-        return Number(num.toFixed(6));
-      }
+      if (p.vehicle_default && (num < min || num > max ||
+          (Number.isInteger(min) && Number.isInteger(max) && !Number.isInteger(num)))) return null;
       let next = clamp(num, min, max);
       if (Number.isInteger(min) && Number.isInteger(max)) {
         next = Math.round(next);
       }
-      if (controlConfig.values) {
-        // Only listed values are allowed: take the nearest one.
-        next = controlConfig.values.reduce((best, v) => (Math.abs(v - next) < Math.abs(best - next) ? v : best));
-      }
       return next;
     }
 
-    async function commitSettingValue(next) {
+    async function refreshSettingHistory() {
+      if (!contextPanel || !historyBlock || !historyFullBlock || profile) return;
+      const runtimeHistory = carrotSettingsRuntime.history;
+      if (!runtimeHistory) return;
       try {
+        const payload = await getJson(
+          `/api/param_changes?name=${encodeURIComponent(name)}`
+          + `&limit=${settingContextRuntime.historyFetchLimit}`,
+        );
+        const changes = Array.isArray(payload.changes) ? payload.changes : [];
+        const summaryChanges = changes.slice(0, settingContextRuntime.historyPreviewLimit);
+        const renderOptions = {
+          escape: escapeHtml,
+          text: getUIText,
+          locale: settingDocumentationRuntime.normalizeLanguage(LANG),
+          formatValue: (value) => formatSettingDisplayValue(p, value),
+        };
+        historyBlock.innerHTML = runtimeHistory.renderHtml(summaryChanges, renderOptions);
+        historyFullBlock.innerHTML = runtimeHistory.renderHtml(changes, renderOptions);
+        contextPanel.setHistoryContent(
+          historyBlock,
+          changes.length > summaryChanges.length ? historyFullBlock : null,
+          {
+            count: changes.length,
+            summaryCount: summaryChanges.length,
+            emptyMessage: getUIText(
+              "setting_context_history_empty",
+              "No changes have been recorded yet.",
+            ),
+          },
+        );
+        bindSettingHistoryUndo();
+      } catch (_) {
+        // History is supplementary: a failed read must not disturb the screen.
+        contextPanel.setEmpty(
+          "history",
+          getUIText("setting_context_history_empty", "No changes have been recorded yet."),
+        );
+      }
+    }
+
+    function bindSettingHistoryUndo() {
+      contextPanel?.root.querySelectorAll("[data-setting-history-undo]").forEach((button) => {
+        button.onclick = async (event) => {
+          event.stopPropagation();
+          const target = normalizeSettingValue(button.dataset.settingHistoryUndo);
+          if (target === null) return;
+          button.disabled = true;
+          try {
+            // The undo is itself a change, so it is recorded rather than
+            // erasing the entry it reverses.
+            await commitSettingValue(target, { source: "undo" });
+          } finally {
+            button.disabled = false;
+          }
+        };
+      });
+    }
+
+    async function commitSettingValue(next, commitOptions = {}) {
+      try {
+        if (name === "FcwWarningTest" && profile) {
+          throw new Error("FCW test is a live diagnostic, not a saved profile setting.");
+        }
         if (profile) {
           const nextValues = { ...(profile.values || {}), [name]: next };
           const nextProfile = await saveSettingProfile(profile.id, { values: nextValues });
@@ -2877,128 +3625,93 @@ async function renderItems(group, options = {}) {
             profile.values = nextValues;
           }
         } else {
-          await setParam(name, next);
+          await setParam(name, next, commitOptions);
         }
         syncSettingControlState(el, next);
         val.dataset.committedValue = String(next);
         if (!profile) {
           cacheSettingValue(name, next, group);
           if (originGroup !== group) cacheSettingValue(name, next, originGroup);
+          refreshSettingHistory();
+          if (typeof scheduleSettingGroupDecor === "function") scheduleSettingGroupDecor();
+        }
+        if (name === "FcwWarningTest") {
+          // Read the controller acknowledgement, never leave a timed test ON in the UI.
+          for (const delay of [250, 1000, 2250, 3000]) {
+            window.setTimeout(async () => {
+              if (!el.isConnected) return;
+              try {
+                const values = await bulkGet([name]);
+                const actual = Number(values[name]) === 1 ? 1 : 0;
+                syncSettingControlState(el, actual);
+                val.dataset.committedValue = String(actual);
+                cacheSettingValue(name, actual, group);
+              } catch (_) {
+                syncSettingControlState(el, 0);
+                val.dataset.committedValue = "0";
+                cacheSettingValue(name, 0, group);
+              }
+            }, delay);
+          }
         }
       } catch (e) {
         showAppToast((UI_STRINGS[LANG].set_failed || "set failed: ") + e.message, { tone: "error" });
       }
     }
 
-    async function applyDelta(sign) {
-      const step = getSettingStepValue(name, p);
-      let curv = Number(val.dataset.rawValue);
-      if (Number.isNaN(curv)) curv = Number(p.default);
-
-      let next = curv + sign * step;
-      next = clamp(next, Number(p.min), Number(p.max));
-      if (getSettingDecimalUnit(p)) next = Number(next.toFixed(6));   // 0.7 + 0.01 is 0.71, not 0.7099999
-
-      if (Number.isInteger(Number(p.min)) && Number.isInteger(Number(p.max)) && Number.isInteger(step)) {
-        next = Math.round(next);
-      }
-
-      await commitSettingValue(next);
+    function bindPopularDetailRows() {
+      if (!popularDetail) return;
+      popularDetail.querySelectorAll("[data-setting-popular-value]").forEach((button) => {
+        button.onclick = async (event) => {
+          event.stopPropagation();
+          const next = normalizeSettingValue(button.dataset.settingPopularValue);
+          if (next === null) {
+            showAppToast(getUIText("setting_value_invalid", "Enter a valid number."), { tone: "error" });
+            return;
+          }
+          if (String(next) === String(val.dataset.rawValue)) {
+            showAppToast(getUIText("setting_popular_value_already_applied", "Already using this value"));
+            return;
+          }
+          const ok = await appConfirm(
+            getUIText("setting_popular_value_apply_confirm", "Apply this setting value ({value})?", {
+              value: formatSettingPopularValue(p, next),
+            }),
+            {
+              title: getUIText("setting_popular_value_apply_title", "Apply setting value"),
+              confirmLabel: getUIText("ok", "OK"),
+              cancelLabel: getUIText("cancel", "Cancel"),
+            },
+          );
+          if (!ok) return;
+          await commitSettingValue(next);
+        };
+      });
     }
 
-    let deltaBusy = false;
-    async function requestDelta(sign) {
-      if (deltaBusy) return;
-      deltaBusy = true;
-      try {
-        await applyDelta(sign);
-      } finally {
-        deltaBusy = false;
-      }
-    }
+    bindPopularDetailRows();
+    if (historyBlock) refreshSettingHistory();
 
-    function bindDeltaButton(button, sign) {
-      if (!button) return;
-
-      let holdTimer = null;
-      let repeatTimer = null;
-      let pointerActive = false;
-      let activePointerId = null;
-      let ignoreNextClick = false;
-
-      function clearTimers() {
-        if (holdTimer) {
-          clearTimeout(holdTimer);
-          holdTimer = null;
-        }
-        if (repeatTimer) {
-          clearTimeout(repeatTimer);
-          repeatTimer = null;
-        }
-      }
-
-      function stopHold() {
-        clearTimers();
-        pointerActive = false;
-        button.classList.remove("is-holding");
-        if (activePointerId !== null && typeof button.releasePointerCapture === "function") {
-          try {
-            button.releasePointerCapture(activePointerId);
-          } catch (_) {
-            /* pointer capture may already be released by the browser */
-          }
-        }
-        activePointerId = null;
-        window.setTimeout(() => {
-          ignoreNextClick = false;
-        }, 0);
-      }
-
-      function repeatDelta() {
-        if (!pointerActive) return;
-        requestDelta(sign);
-        repeatTimer = window.setTimeout(repeatDelta, 120);
-      }
-
-      button.addEventListener("pointerdown", (event) => {
-        if (event.button !== undefined && event.button !== 0) return;
-        event.stopPropagation();
-        event.preventDefault();
-        stopHold();
-        pointerActive = true;
-        activePointerId = event.pointerId;
-        ignoreNextClick = true;
-        button.classList.add("is-holding");
-        if (typeof button.setPointerCapture === "function") {
-          try {
-            button.setPointerCapture(activePointerId);
-          } catch (_) {
-            /* pointer capture is best-effort for repeated input */
-          }
-        }
-        requestDelta(sign);
-        holdTimer = window.setTimeout(repeatDelta, 420);
-      });
-
-      button.addEventListener("pointerup", (event) => {
-        event.stopPropagation();
-        stopHold();
-      });
-      button.addEventListener("pointercancel", stopHold);
-      button.addEventListener("lostpointercapture", stopHold);
-      button.addEventListener("click", (event) => {
-        event.stopPropagation();
-        if (ignoreNextClick) {
-          event.preventDefault();
-          return;
-        }
-        requestDelta(sign);
+    // The −/+ buttons run on the shared commit gesture: a press only records
+    // where it started and the value is written on release, so a scroll that
+    // happens to begin on a button is handed back to the browser untouched.
+    // Step size still comes from the per-parameter x1 multiplier.
+    function bindDeltaButtons() {
+      if (!btnMinus && !btnPlus) return;
+      window.CarrotUI.numericStepper.create({
+        minusButton: btnMinus,
+        plusButton: btnPlus,
+        getValue: () => Number(val.dataset.rawValue),
+        getFallback: () => Number(p.default),
+        getStep: () => (controlConfig.unit < 1 ? controlConfig.unit : 1) * getSettingUnitValue(name),
+        getRange: () => ({ min: Number(p.min), max: Number(p.max) }),
+        commit: (next) => commitSettingValue(Number(next.toFixed(6))),
       });
     }
 
     async function promptSettingValue() {
       const input = await appPrompt(
-        `min=${p.min}, max=${p.max}, default=${p.default}`,
+        rangeMeta,
         {
           title: title || name,
           defaultValue: val.dataset.rawValue ?? String(p.default),
@@ -3020,7 +3733,7 @@ async function renderItems(group, options = {}) {
 
     async function promptSettingChoice() {
       const current = String(val.dataset.rawValue ?? p.default);
-      const choices = getSettingOptionValues(controlConfig).map((optionValue) => {
+      const choices = getSettingOptionValues(name, controlConfig).map((optionValue) => {
         const optionText = String(optionValue);
         const isCurrent = optionText === current;
         return {
@@ -3030,12 +3743,17 @@ async function renderItems(group, options = {}) {
           className: "setting-choice-option",
         };
       });
+      const choiceLayout = window.CarrotUI?.settingsChoiceDialog?.resolveLayout?.(p, { name }) || "list";
+      const currentLabel = getSettingOptionLabel(name, current);
+      const choiceMeta = choiceLayout === "list"
+        ? `${getUIText("setting_choice_current", "Current")}: ${currentLabel}`
+        : rangeMeta;
       const selected = await openAppDialog({
         mode: "choice",
-        choiceLayout: "value-grid",
+        choiceLayout,
         title: title || name,
         html: true,
-        messageHtml: `<div class="setting-choice-dialog">${escapeHtml(name)}<br>min=${escapeHtml(p.min)}, max=${escapeHtml(p.max)}, default=${escapeHtml(p.default)}</div>`,
+        messageHtml: `<div class="setting-choice-dialog">${escapeHtml(choiceMeta)}</div>`,
         choices,
         cancelLabel: getUIText("cancel", "Cancel"),
         showCancel: true,
@@ -3056,15 +3774,17 @@ async function renderItems(group, options = {}) {
       unitBtn.onclick = (event) => {
         event.stopPropagation();
         cycleSettingUnitValue(name);
-        setSettingUnitButtonLabel(unitBtn, name, p);
+        setSettingUnitButtonLabel(unitBtn, name);
       };
     }
 
-    bindDeltaButton(btnMinus, -1);
-    bindDeltaButton(btnPlus, +1);
+    bindDeltaButtons();
 
     val.onclick = (event) => {
       event.stopPropagation();
+      // Tapping the value opens the number-entry popup directly (both in the
+      // items list and the detail screen) — it no longer drills into the detail
+      // screen. The detail screen is still reachable by tapping the row's title.
       if (controlConfig.kind === "slider") promptSettingValue();
     };
 
@@ -3076,6 +3796,18 @@ async function renderItems(group, options = {}) {
         commitSettingValue(next);
       };
     });
+
+    // Reuse the app's segmented control for keyboard behaviour: roving
+    // tabindex plus arrow / Home / End navigation, which these buttons never
+    // had. No onActivate is passed on purpose — moving focus must not write a
+    // value. Activation stays with the native click, which Enter and Space
+    // already produce on a <button>.
+    if (segmentGroup && segmentButtons.length) {
+      window.CarrotUI?.segmentedControl?.create(segmentGroup, {
+        itemSelector: ".setting-segment",
+        selectedAttribute: "aria-pressed",
+      });
+    }
 
     if (selectInput) {
       selectInput.onclick = (event) => {
@@ -3095,11 +3827,59 @@ async function renderItems(group, options = {}) {
         commitSettingValue(next);
       };
     }
+
+    if (!detailMode) {
+      const openDetail = () => {
+        selectSettingDetail(group === SETTING_INLINE_SEARCH_GROUP ? group : originGroup, name).catch(() => {});
+      };
+      const openSheet = () => openSettingSheet({
+        row: el,
+        item: p,
+        title: settingListTitle(p, title) || name,
+        kicker: el.closest(".setting-section-block")?.querySelector(".setting-group-card__title")?.textContent?.trim()
+          || getSettingGroupLabel(originGroup),
+        descr,
+        ctrl,
+        unitBtn,
+        controlKind,
+        getStep: () => (controlConfig.unit < 1 ? controlConfig.unit : 1) * getSettingUnitValue(name),
+        commitValue: async (raw) => {
+          const next = normalizeSettingValue(raw);
+          if (next === null || String(next) === String(val.dataset.committedValue ?? val.dataset.rawValue)) return;
+          await commitSettingValue(next);
+        },
+        onReset: async () => {
+          const normalizedDefault = normalizeSettingValue(p.default);
+          await commitSettingValue(normalizedDefault === null ? p.default : normalizedDefault);
+        },
+        onDetail: openDetail,
+      });
+      el.tabIndex = 0;
+      if (controlKind !== "toggle") {
+        el.setAttribute("role", "button");
+        el.setAttribute("aria-haspopup", "dialog");
+      }
+      el.onclick = (event) => {
+        if (el.dataset.settingSuppressClick === "1") return;
+        if (isSettingInlineControlTarget(event.target)) return;
+        openSheet();
+      };
+      el.addEventListener("keydown", (event) => {
+        if (event.target !== el || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        openSheet();
+      });
+    }
   });
 
   itemsBox.dataset.renderedGroup = group;
   if (detailMode) itemsBox.dataset.renderedDetail = detailName;
+  if (itemsBox.id === "items") syncSettingItemsSubtitle(itemsBox);
   scheduleSettingOverflowSync(itemsBox);
+  window.CarrotSettingsExtensions?.sync?.({ group, detailMode, detailName, root: itemsBox });
+  // Legacy panels are migrated into CarrotSettingsExtensions in later phases.
+  window.CarrotMapboxTokenSettings?.sync?.();
+  syncSettingLiveRefresh();
 
   if (pendingSettingFocus?.group === group) {
     requestAnimationFrame(() => focusSettingItem(pendingSettingFocus.name));
@@ -3115,8 +3895,7 @@ async function renderItems(group, options = {}) {
   });
 }
 
-function bindSettingFavoriteLongPress() {
-  const itemsBox = document.getElementById("items");
+function bindSettingFavoriteLongPressOn(itemsBox) {
   if (!itemsBox || itemsBox.dataset.favoriteLongPressBound === "1") return;
   itemsBox.dataset.favoriteLongPressBound = "1";
 
@@ -3129,14 +3908,14 @@ function bindSettingFavoriteLongPress() {
     press = null;
   }
 
-  function isIgnoredFavoritePressTarget(target) {
-    return isSettingInlineControlTarget(target);
+  function isIgnoredFavoritePressTarget(event, row) {
+    return isSettingInlineControlTarget(event.target) || isSettingValueControlHit(event, row);
   }
 
   itemsBox.addEventListener("pointerdown", (event) => {
     if (event.button !== undefined && event.button !== 0) return;
     const row = event.target.closest(".setting[data-setting-name]");
-    if (!row || !itemsBox.contains(row) || isIgnoredFavoritePressTarget(event.target)) return;
+    if (!row || !itemsBox.contains(row) || isIgnoredFavoritePressTarget(event, row)) return;
 
     clearPress();
     const startX = event.clientX;
@@ -3179,7 +3958,114 @@ function bindSettingFavoriteLongPress() {
   });
 }
 
+// Favorite long-press and marquee drags follow the row surface: the items
+// screen plus the in-place search results on the group screen.
+function bindSettingFavoriteLongPress() {
+  bindSettingFavoriteLongPressOn(document.getElementById("items"));
+  bindSettingFavoriteLongPressOn(document.getElementById("settingInlineSearchResults"));
+}
+
 bindSettingFavoriteLongPress();
+
+// Let long titles / param names be panned left-right by the user. Automatic
+// movement uses transform, while manual movement uses scrollLeft; never allow
+// both coordinate systems to remain active at the same time.
+function bindSettingMarqueeDrag() {
+  ["items", "deviceItems", "settingInlineSearchResults"].forEach((id) => {
+    const box = document.getElementById(id);
+    if (!box || box.dataset.marqueeDragBound === "1") return;
+    box.dataset.marqueeDragBound = "1";
+
+    let drag = null;
+
+    function cancelManualReset(el) {
+      if (!el) return;
+      if (el._settingMarqueeResetTimer) {
+        clearTimeout(el._settingMarqueeResetTimer);
+        el._settingMarqueeResetTimer = null;
+      }
+      if (el._settingMarqueeRestoreTimer) {
+        clearTimeout(el._settingMarqueeRestoreTimer);
+        el._settingMarqueeRestoreTimer = null;
+      }
+    }
+
+    function beginManualScroll(el) {
+      cancelManualReset(el);
+      el._settingMarqueeResetting = false;
+      el.classList.add("is-manual");
+    }
+
+    function scheduleManualReset(el) {
+      if (!el) return;
+      cancelManualReset(el);
+      el._settingMarqueeResetTimer = window.setTimeout(() => {
+        el._settingMarqueeResetTimer = null;
+        el._settingMarqueeResetting = true;
+        el.scrollTo({ left: 0, behavior: "smooth" });
+        el._settingMarqueeRestoreTimer = window.setTimeout(() => {
+          el._settingMarqueeRestoreTimer = null;
+          el.scrollLeft = 0;
+          el.classList.remove("is-manual");
+          el._settingMarqueeResetting = false;
+        }, 320);
+      }, 1200);
+    }
+
+    function endDrag(event) {
+      if (!drag || (event && event.pointerId !== drag.pointerId)) return;
+      const el = drag.el;
+      try { el.releasePointerCapture(drag.pointerId); } catch (_) {}
+      el.classList.remove("is-dragging");
+      drag = null;
+      scheduleManualReset(el);
+    }
+
+    box.addEventListener("pointerdown", (event) => {
+      if (event.button !== undefined && event.button !== 0) return;
+      const marquee = event.target.closest(".setting-marquee");
+      if (!marquee || !box.contains(marquee) || !marquee.classList.contains("is-overflowing")) return;
+      beginManualScroll(marquee);
+      drag = {
+        el: marquee,
+        pointerId: event.pointerId,
+        startX: event.clientX,
+        startScroll: marquee.scrollLeft,
+        moved: false,
+      };
+      marquee.classList.add("is-dragging");
+    });
+
+    box.addEventListener("pointermove", (event) => {
+      if (!drag || event.pointerId !== drag.pointerId) return;
+      // Touch pans the overflow container natively — don't double-apply scroll.
+      if (event.pointerType === "touch") return;
+      const dx = event.clientX - drag.startX;
+      if (!drag.moved) {
+        if (Math.abs(dx) <= 4) return;
+        drag.moved = true;
+        try { drag.el.setPointerCapture(drag.pointerId); } catch (_) {}
+      }
+      drag.el.scrollLeft = drag.startScroll - dx;
+      if (event.cancelable) event.preventDefault();
+    });
+
+    box.addEventListener("scroll", (event) => {
+      const marquee = event.target;
+      if (!(marquee instanceof Element) || !marquee.classList.contains("setting-marquee")) return;
+      if (!marquee.classList.contains("is-manual")) return;
+      if (marquee._settingMarqueeResetting) return;
+      cancelManualReset(marquee);
+      if (!drag || drag.el !== marquee) scheduleManualReset(marquee);
+    }, true);
+
+    box.addEventListener("pointerup", endDrag);
+    box.addEventListener("pointercancel", endDrag);
+    box.addEventListener("lostpointercapture", endDrag);
+  });
+}
+
+bindSettingMarqueeDrag();
 
 async function syncSettingViewportLayout(options = {}) {
   if (CURRENT_PAGE !== "setting" || !SETTINGS) return;
@@ -3210,7 +4096,13 @@ async function syncSettingViewportLayout(options = {}) {
   }
 
   renderGroups({ animateGroups: animateChrome });
-  renderSettingSubnav();
+
+  if (!splitLandscape && CURRENT_GROUP === SETTING_INLINE_SEARCH_GROUP && settingInlineSearchQuery && !CURRENT_SETTING_DETAIL) {
+    // A resize/orientation change while the in-place search surface is open:
+    // keep the results under the field instead of rebuilding the items screen.
+    await showSettingInlineSearchResultsInGroups({ animate: false });
+    return;
+  }
 
   if (splitLandscape) {
     const targetGroup = CURRENT_GROUP || getLandscapeDefaultSettingGroup();
@@ -3218,7 +4110,6 @@ async function syncSettingViewportLayout(options = {}) {
     CURRENT_GROUP = targetGroup;
     showSettingScreen("items", false);
     syncSettingGroupChrome(targetGroup);
-    if (typeof centerActiveSettingSubnavTab === "function") centerActiveSettingSubnavTab("auto");
     if (!hasRenderedSettingItems(targetGroup)) {
       await renderItems(targetGroup, {
         detailName: CURRENT_SETTING_DETAIL || "",
@@ -3232,7 +4123,6 @@ async function syncSettingViewportLayout(options = {}) {
   if (CURRENT_GROUP) {
     syncSettingGroupChrome(CURRENT_GROUP);
     showSettingScreen("items", false);
-    if (typeof centerActiveSettingSubnavTab === "function") centerActiveSettingSubnavTab("auto");
     if (!hasRenderedSettingItems(CURRENT_GROUP)) {
       await renderItems(CURRENT_GROUP, {
         detailName: CURRENT_SETTING_DETAIL || "",
@@ -3259,19 +4149,8 @@ window.addEventListener("carrot:paramsrestored", (event) => {
   const values = event.detail?.values;
   if (!values || typeof values !== "object") return;
   const changedNames = new Set(Object.keys(values));
-  Object.entries(values).forEach(([name, value]) => cacheSettingValue(name, value));
+  settingValueRepository.applyValues(values);
   applyRestoredSettingValuesToRenderedItems(values);
-  for (const [group, cachedGroup] of settingGroupValueCache.entries()) {
-    if (!cachedGroup?.values) continue;
-    let touched = false;
-    changedNames.forEach((name) => {
-      if (name in cachedGroup.values) {
-        cachedGroup.values[name] = values[name];
-        touched = true;
-      }
-    });
-    if (touched) cachedGroup.loadedAt = Date.now();
-  }
 
   if (!CURRENT_GROUP || !isCarrotSettingTabActive()) return;
   const currentNames = new Set(getSettingGroupParamNames(CURRENT_GROUP));
@@ -3281,9 +4160,11 @@ window.addEventListener("carrot:paramsrestored", (event) => {
   const currentTop = getSettingItemsScrollTop();
   settingRestoreRefreshTimer = window.setTimeout(() => {
     settingRestoreRefreshTimer = null;
+    const container = getSettingItemRenderContainer(CURRENT_GROUP);
     renderItems(CURRENT_GROUP, {
+      container: container || undefined,
+      allowHidden: Boolean(container),
       detailName: CURRENT_SETTING_DETAIL || "",
-      forceValues: true,
       scrollMode: "restore",
       scrollTop: currentTop,
       animateItems: false,
@@ -3309,3 +4190,78 @@ if (window.visualViewport) {
 
 initSettingOverflowObservers();
 
+
+// ── Live value refresh ──────────────────────────────────────────────
+// Parameters are not only written by this screen: the steering-wheel gap
+// button changes MyDrivingMode and LongitudinalPersonality directly from the
+// driving process (car/cruise.py). Without a refresh the settings screen keeps
+// showing the cached value for the whole TTL, so the list can disagree with
+// the device — and, now, with the change history right below it.
+//
+// Only the group currently on screen is re-read, and only while that screen is
+// actually visible, so this costs one small bulk read every few seconds at
+// most and nothing at all when the page is in the background.
+const SETTING_LIVE_REFRESH_MS = 5000;
+let settingLiveRefreshTimer = null;
+let settingLiveRefreshInFlight = false;
+
+function shouldRefreshSettingValues() {
+  return (
+    CURRENT_PAGE === "setting" &&
+    isCarrotSettingTabActive() &&
+    !document.hidden &&
+    Boolean(CURRENT_GROUP) &&
+    (isSettingItemsScreenActive() || isSettingInlineSearchSurfaceActive()) &&
+    hasRenderedSettingItems(CURRENT_GROUP) &&
+    !getSettingProfileByGroup(CURRENT_GROUP)
+  );
+}
+
+function stopSettingLiveRefresh() {
+  if (!settingLiveRefreshTimer) return;
+  window.clearTimeout(settingLiveRefreshTimer);
+  settingLiveRefreshTimer = null;
+}
+
+function scheduleSettingLiveRefresh(delay = SETTING_LIVE_REFRESH_MS) {
+  stopSettingLiveRefresh();
+  if (!shouldRefreshSettingValues()) return;
+  settingLiveRefreshTimer = window.setTimeout(() => {
+    settingLiveRefreshTimer = null;
+    refreshSettingValuesFromDevice().catch(() => {});
+  }, delay);
+}
+
+async function refreshSettingValuesFromDevice() {
+  if (!shouldRefreshSettingValues() || settingLiveRefreshInFlight) {
+    syncSettingLiveRefresh();
+    return;
+  }
+
+  const group = CURRENT_GROUP;
+  settingLiveRefreshInFlight = true;
+  try {
+    const values = await fetchSettingGroupValues(group, { force: true });
+    // The user may have navigated while the read was in flight.
+    if (CURRENT_GROUP === group && shouldRefreshSettingValues()) {
+      applyRestoredSettingValuesToRenderedItems(values, { animate: false });
+    }
+  } finally {
+    settingLiveRefreshInFlight = false;
+    syncSettingLiveRefresh();
+  }
+}
+
+function syncSettingLiveRefresh() {
+  if (shouldRefreshSettingValues()) scheduleSettingLiveRefresh();
+  else stopSettingLiveRefresh();
+}
+
+// Coming back to the tab is the moment a stale value is most likely and most
+// visible, so refresh immediately rather than waiting out the interval.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) stopSettingLiveRefresh();
+  else scheduleSettingLiveRefresh(0);
+});
+window.addEventListener("carrot:pagechange", () => scheduleSettingLiveRefresh(0));
+syncSettingLiveRefresh();

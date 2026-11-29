@@ -5,9 +5,30 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import threading
 import zlib
 from typing import Any, Dict, List, Optional
+from openpilot.common import fcw_warning_test
+
+# cluster_egpu: the centre-of-gravity ratio is the only live vehicle spec (there is
+# no VehicleMass), and a stored 0 follows the installed vehicle
+# (common/vehicle_dynamics.py). Every write, restore, profile and reset goes
+# through set_param_value, which stores the vehicle's own ratio as 0.
+try:
+  from openpilot.common.vehicle_dynamics import (
+    RATIO_KEY, RATIO_RANGE, center_ratio_to_store, stored_center_ratio, validate_center_ratio,
+  )
+except Exception:  # the web also runs on its own (tests, a Mac)
+  RATIO_KEY, RATIO_RANGE = "VehicleCenterToFrontRatio", (0.1, 0.9)
+  center_ratio_to_store = stored_center_ratio = validate_center_ratio = None
+SPEC_LIMITS = {RATIO_KEY: RATIO_RANGE}
+
+
+def validate_vehicle_spec(name: str, value: Any) -> Any:
+  if name != RATIO_KEY or validate_center_ratio is None:
+    return value
+  return validate_center_ratio(value)
 
 try:
   import brotli
@@ -21,6 +42,7 @@ except Exception:
 HAS_PARAMS = False
 Params = None
 ParamKeyType = None
+UnknownKeyName = None
 
 try:
   from openpilot.common.params import Params as _Params
@@ -36,12 +58,11 @@ if HAS_PARAMS:
     ParamKeyType = _ParamKeyType
   except Exception:
     ParamKeyType = None
-
-
-try:
-  from openpilot.common.vehicle_dynamics import RATIO_KEY, center_ratio_to_store, stored_center_ratio
-except Exception:
-  RATIO_KEY, center_ratio_to_store, stored_center_ratio = "VehicleCenterToFrontRatio", None, None
+  try:
+    from openpilot.common.params import UnknownKeyName as _UnknownKeyName
+    UnknownKeyName = _UnknownKeyName
+  except Exception:
+    UnknownKeyName = None
 
 
 # In-memory fallback store when Params is unavailable
@@ -76,6 +97,8 @@ def infer_type_from_setting(p: Optional[Dict[str, Any]]) -> str:
   """
   if not p:
     return "string"
+  if p.get("name") in SPEC_LIMITS:
+    return "float"
   mn, mx, d = p.get("min"), p.get("max"), p.get("default")
 
   # bool heuristic: min=0 max=1 and default is 0/1
@@ -109,6 +132,17 @@ def clamp_numeric(value: float, p: Optional[Dict[str, Any]]) -> float:
   return value
 
 
+def _unregistered_param_paths(params: "Params", key: str) -> tuple[str, str]:
+  if not isinstance(key, str) or not key or not key.isascii() or any(not (char.isalnum() or char == "_") for char in key):
+    raise ValueError(f"invalid param name: {key}")
+
+  param_dir = os.path.abspath(params.get_param_path())
+  param_path = os.path.abspath(params.get_param_path(key))
+  if os.path.normcase(os.path.dirname(param_path)) != os.path.normcase(param_dir):
+    raise ValueError(f"invalid param path: {key}")
+  return param_dir, param_path
+
+
 def _read_center_ratio(params: "Params", default: Any) -> Any:
   """VehicleCenterToFrontRatio as the web shows it: the custom ratio, or the installed vehicle's (stored 0 follows it)."""
   from .settings import current_center_ratio_default
@@ -122,9 +156,21 @@ def _read_center_ratio(params: "Params", default: Any) -> Any:
   return vehicle if vehicle is not None else default
 
 
+# cluster_egpu has no CarrotVisionEnabled setting: the road video streams only
+# when DisableDM is 2 (system/manager/process_config.py starts webrtcd and the
+# stream encoder then), so the web's availability check reads that instead.
+CARROT_VISION_ENABLED_KEY = "CarrotVisionEnabled"
+
+
 def _read_param_value(params: "Params", name: str, default: Any) -> Any:
   if name == RATIO_KEY:
     return _read_center_ratio(params, default)
+  if name == CARROT_VISION_ENABLED_KEY:
+    try:
+      return int(params.get_int("DisableDM") == 2)
+    except Exception:
+      return default
+
   try:
     t = params.get_type(name)
 
@@ -154,6 +200,25 @@ def _read_param_value(params: "Params", name: str, default: Any) -> Any:
       return default if default is not None else ""
     return v.decode("utf-8", errors="replace")
   except Exception:
+    pass
+
+  # During a source hot-update, the web assets and settings JSON can be newer
+  # than the already-loaded native Params key table. Reading the backing file
+  # keeps newly registered settings usable until params_pyx is rebuilt/reloaded.
+  try:
+    _, param_path = _unregistered_param_paths(params, name)
+    with open(param_path, "rb") as f:
+      raw = f.read().decode("utf-8", errors="replace")
+    if isinstance(default, bool):
+      return raw.strip().lower() in ("1", "true", "on", "yes")
+    if isinstance(default, int):
+      return _to_int(raw)
+    if isinstance(default, float):
+      return float(raw)
+    if isinstance(default, (dict, list)):
+      return json.loads(raw)
+    return raw
+  except Exception:
     return default if default is not None else ""
 
 
@@ -161,6 +226,8 @@ def _read_param_value(params: "Params", name: str, default: Any) -> Any:
 # Single-key get/set (used by features/params and tools)
 # -----------------------
 def get_param_value(name: str, default: Any) -> Any:
+  if name == fcw_warning_test.KEY:
+    return int(fcw_warning_test.current_status()["active"])
   # 'GitPullTime' is a synthetic key backed by services/git_state.py.
   # Imported lazily to avoid a circular import at module load.
   from .git_state import read_custom_meta_value
@@ -177,6 +244,10 @@ def get_param_value(name: str, default: Any) -> Any:
 
 def get_param_values(names: list[str], defaults: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
   defaults = defaults or {}
+  if fcw_warning_test.KEY in names:
+    values = get_param_values([name for name in names if name != fcw_warning_test.KEY], defaults)
+    values[fcw_warning_test.KEY] = int(fcw_warning_test.current_status()["active"])
+    return values
 
   # Imported lazily to avoid a circular import at module load.
   from .git_state import read_custom_meta_value
@@ -198,63 +269,209 @@ def get_param_values(names: list[str], defaults: Optional[Dict[str, Any]] = None
       values[name] = custom_value
       continue
     values[name] = _read_param_value(params, name, defaults.get(name, 0))
+  if "CruiseGapLevels" in values:
+    from openpilot.selfdrive.carrot.cruise_gap import cruise_gap_levels
+    from .settings import current_max_gap_levels
+    try:
+      requested = int(values["CruiseGapLevels"])
+    except (TypeError, ValueError):
+      requested = 0
+    values["CruiseGapLevels"] = cruise_gap_levels(requested, current_max_gap_levels(params))
   return values
 
 
-def put_typed(params: "Params", key: str, value: Any) -> None:
+def _to_int(value: Any) -> int:
+  """Round to the nearest integer instead of truncating toward zero.
+
+  int(float(v)) turns 14.999 into 14, so a value that is a hair under its
+  target lands one whole step below it. Nothing produces such a value today --
+  every parameter in carrot_settings.json is declared with integer bounds --
+  but the moment a fractional one is added, the symptom would be settings that
+  read one lower than what was saved. That is exactly the complaint this whole
+  effort started from, so it is not a difference worth leaving in place.
+
+  Matches the rounding features/params.py already applies when it clamps.
+  """
+  return int(round(float(value)))
+
+
+def _coerce_bool(value: Any) -> bool:
+  if isinstance(value, str):
+    return value.strip().lower() in ("1", "true", "on", "yes")
+  return bool(value)
+
+
+def _coerce_inferred_value(value: Any, p: Optional[Dict[str, Any]]) -> tuple[str, Any]:
+  kind = infer_type_from_setting(p)
+  if kind == "bool":
+    return kind, _coerce_bool(value)
+  if kind == "int":
+    return kind, _to_int(value)
+  if kind == "float":
+    return kind, float(value)
+  if kind == "json":
+    return kind, json.loads(value) if isinstance(value, str) else value
+  return kind, str(value)
+
+
+def _put_inferred(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]]) -> None:
+  """Write using a type inferred from the setting definition.
+
+  Used when the runtime type system (get_type / ParamKeyType) is unavailable,
+  so a missing ParamKeyType can no longer silently drop the write (the previous
+  code promised this 'inference' fallback in a comment but never did it)."""
+  kind, coerced = _coerce_inferred_value(value, p)
+  if kind == "bool":
+    if hasattr(params, "put_bool"):
+      params.put_bool(key, coerced)
+    else:
+      params.put(key, "1" if coerced else "0")
+  elif kind == "int":
+    if hasattr(params, "put_int"):
+      params.put_int(key, coerced)
+    else:
+      params.put(key, str(coerced))
+  elif kind == "float":
+    if hasattr(params, "put_float"):
+      params.put_float(key, coerced)
+    else:
+      params.put(key, repr(coerced))
+  elif kind == "json":
+    params.put(key, coerced)
+  else:
+    params.put(key, coerced)
+
+
+def _put_unregistered_setting(params: "Params", key: str, value: Any, p: Dict[str, Any]) -> None:
+  """Atomically persist a trusted setting while params_pyx still has an old key table."""
+  kind, coerced = _coerce_inferred_value(value, p)
+  if kind == "bool":
+    raw = "1" if coerced else "0"
+  elif kind == "float":
+    raw = repr(coerced)
+  elif kind == "json":
+    raw = json.dumps(coerced, ensure_ascii=False, separators=(",", ":"))
+  else:
+    raw = str(coerced)
+
+  param_dir, param_path = _unregistered_param_paths(params, key)
+
+  # Match the native Params writer: keep temporary files outside the `d`
+  # symlink so clear_all cannot remove one while it is being committed.
+  fd, temp_path = tempfile.mkstemp(prefix=".tmp_value_", dir=os.path.dirname(param_dir))
   try:
+    with os.fdopen(fd, "wb") as f:
+      fd = -1
+      f.write(raw.encode("utf-8"))
+      f.flush()
+      os.fsync(f.fileno())
+    os.replace(temp_path, param_path)
+    temp_path = ""
+
+    try:
+      dir_fd = os.open(param_dir, os.O_RDONLY)
+    except OSError:
+      dir_fd = -1
+    if dir_fd >= 0:
+      try:
+        os.fsync(dir_fd)
+      finally:
+        os.close(dir_fd)
+  finally:
+    if fd >= 0:
+      os.close(fd)
+    if temp_path:
+      try:
+        os.unlink(temp_path)
+      except FileNotFoundError:
+        pass
+
+
+def put_typed(params: "Params", key: str, value: Any, p: Optional[Dict[str, Any]] = None) -> None:
+  """Persist value with the param's declared type.
+
+  Prefers the runtime type (get_type / ParamKeyType); when that is unavailable
+  (older fork, ParamKeyType is None, or an unknown key) it falls back to a type
+  inferred from the setting definition. A genuine write failure is RAISED so the
+  caller (e.g. /api/param_set) reports it — previously every error here was
+  swallowed, so a failed save still returned ok and the UI showed a false
+  success ("toggle not saved")."""
+  t = None
+  if ParamKeyType is not None:
+    try:
       t = params.get_type(key)
+    except Exception:
+      t = None
 
-      # BOOL
-      if t == ParamKeyType.BOOL:
-        v = value in ("1", "true", "True", "on", "yes") if isinstance(value, str) else bool(value)
-        params.put_bool(key, v)
-        return
+  if t is None or ParamKeyType is None:
+    _put_inferred(params, key, value, p)
+    return
 
-      # INT
-      if t == ParamKeyType.INT:
-        params.put_int(key, int(float(value)))
-        return
-
-      # FLOAT
-      if t == ParamKeyType.FLOAT:
-        params.put_float(key, float(value))
-        return
-
-      # TIME (string ISO)
-      if t == ParamKeyType.TIME:
-        params.put(key, str(value))
-        return
-
-      # STRING
-      if t == ParamKeyType.STRING:
-        params.put(key, str(value))
-        return
-
-      # JSON
-      if t == ParamKeyType.JSON:
-        obj = json.loads(value) if isinstance(value, str) else value
-        params.put(key, obj)
-
-      # BYTES 등은 일단 스킵
-      raise RuntimeError(f"Unsupported ParamKeyType for {key}: {t}")
-
-  except Exception:
-    # fall through to inference
-    pass
+  if t == ParamKeyType.BOOL:
+    params.put_bool(key, _coerce_bool(value))
+  elif t == ParamKeyType.INT:
+    params.put_int(key, _to_int(value))
+  elif t == ParamKeyType.FLOAT:
+    params.put_float(key, float(value))
+  elif t == ParamKeyType.TIME:
+    params.put(key, str(value))
+  elif t == ParamKeyType.STRING:
+    params.put(key, str(value))
+  elif t == ParamKeyType.JSON:
+    obj = json.loads(value) if isinstance(value, str) else value
+    params.put(key, obj)
+  else:
+    # BYTES or anything unmapped → best-effort string write.
+    params.put(key, str(value))
 
 
-def set_param_value(name: str, value: Any) -> None:
+INTERNAL_SESSION_PARAMS = frozenset({"DriverMonitoringSessionDisabled", "JetsonLegacyUpdatePending", fcw_warning_test.KEY})
+READ_ONLY_PARAMS = frozenset({"ClusterHudBrightness"})
+BACKUP_EXCLUDED_PARAMS = frozenset({"DriverMonitoringEnabled"})
+
+
+def filter_param_backup_values(values: dict[str, Any]) -> dict[str, Any]:
+  return {
+    str(key): value
+    for key, value in values.items()
+    if str(key) not in INTERNAL_SESSION_PARAMS and str(key) not in BACKUP_EXCLUDED_PARAMS
+  }
+
+
+def read_param_backup_values(path: str) -> dict[str, Any]:
+  with open(path, "r", encoding="utf-8") as f:
+    values = json.load(f)
+  if not isinstance(values, dict):
+    raise ValueError("bad json format (must be object)")
+  return filter_param_backup_values(values)
+
+
+def set_param_value(name: str, value: Any, p: Optional[Dict[str, Any]] = None, *, restoring: bool = False) -> None:
   if name == RATIO_KEY and center_ratio_to_store is not None:
-    # a decimal 0.10-0.90 or ValueError; the vehicle's own ratio is stored as 0 (follow the vehicle)
+    # A decimal 0.10-0.90 or ValueError; the vehicle's own ratio is stored as 0
+    # (follow the vehicle). A restore, profile or reset may also carry that 0.
     from .settings import current_center_ratio_default
-    value = center_ratio_to_store(value, current_center_ratio_default() if HAS_PARAMS else None)
+    default = current_center_ratio_default() if HAS_PARAMS else None
+    value = center_ratio_restore_value(value, default) if restoring else center_ratio_to_store(value, default)
+  else:
+    value = validate_vehicle_spec(name, value)
+  if name in READ_ONLY_PARAMS:
+    raise ValueError(f"{name} is controlled by the cluster theme")
+  if name in INTERNAL_SESSION_PARAMS:
+    raise ValueError(f"{name} is controlled internally")
   if not HAS_PARAMS:
     _mem_store[name] = str(value)
     return
   params = Params()
-  put_typed(params, name, value)
+  try:
+    put_typed(params, name, value, p)
+  except Exception as exc:
+    if p is None or UnknownKeyName is None or not isinstance(exc, UnknownKeyName):
+      raise
+    _put_unregistered_setting(params, name, value, p)
 
+  if name == "DriverMonitoringEnabled" and not _coerce_bool(value) and not params.get_bool("IsOnroad"):
+    params.remove("Offroad_DriverMonitoringUncertain")
 
 # -----------------------
 # Bulk backup / restore
@@ -274,6 +491,9 @@ def get_all_param_values_for_backup() -> Dict[str, str]:
         continue
     else:
       key = str(k)
+
+    if key in INTERNAL_SESSION_PARAMS or key in BACKUP_EXCLUDED_PARAMS:
+      continue
 
     try:
       t = params.get_type(key)
@@ -357,45 +577,48 @@ def _backup_param_type_map(names: Optional[List[str]] = None) -> Dict[str, Any]:
   return type_map
 
 
-def restore_param_values_from_backup(values: Dict[str, Any]) -> Dict[str, Any]:
+def restore_param_values_from_backup(values: Dict[str, Any], source: str = "restore") -> Dict[str, Any]:
   if not HAS_PARAMS or ParamKeyType is None:
     raise RuntimeError("Params/ParamKeyType not available")
 
+  # Imported lazily: services.param_changes is a leaf module and importing it
+  # at module load would tangle the import order of the params services.
+  from .param_changes import append_param_change
+
   params = Params()
+  definitions = _catalog_definitions()
   ok_cnt = 0
   fail_cnt = 0
   fails = []
 
   for key, value in values.items():
+    if key in INTERNAL_SESSION_PARAMS or key in READ_ONLY_PARAMS:
+      continue
+    if source != "reset_defaults" and key in BACKUP_EXCLUDED_PARAMS:
+      continue
     try:
-      t = params.get_type(key)
-
-      if t == ParamKeyType.BOOL:
-        v = value in ("1", "true", "True", "on", "yes") if isinstance(value, str) else bool(value)
-        params.put_bool(key, v)
-
-      elif t == ParamKeyType.INT:
-        params.put_int(key, int(float(value)))
-
-      elif t == ParamKeyType.FLOAT and key == RATIO_KEY and center_ratio_to_store is not None:
-        # every restore, profile and reset ends here: the vehicle's own ratio (or a backup's 0) is stored as 0
-        from .settings import current_center_ratio_default
-        params.put_float(key, center_ratio_restore_value(value, current_center_ratio_default(params)))
-
-      elif t == ParamKeyType.FLOAT:
-        params.put_float(key, float(value))
-
-      elif t == ParamKeyType.TIME:
-        params.put(key, str(value))
-
-      elif t == ParamKeyType.STRING:
-        params.put(key, str(value))
-
-      else:
-        # JSON/BYTES는 백업에서 제외했지만, 혹시 들어오면 skip
+      definition = definitions.get(key)
+      t = resolve_param_type(params, key, definition)
+      if t is None or _is_unsupported_param_type(t):
+        # JSON/BYTES are excluded from backups; an unknown key with no
+        # definition to infer from is left untouched rather than failed.
         continue
 
+      previous = _read_param_value(params, key, None)
+      # The single write path: same clamping, inference and unregistered-key
+      # fallback the settings screen uses, so a profile cannot fail on a key a
+      # single write would have saved.
+      set_param_value(key, value, definition, restoring=True)
       ok_cnt += 1
+
+      # Recording each write individually — bulk writes are the hardest changes
+      # to explain after the fact. A read-back failure must not undo the write.
+      try:
+        after = _read_param_value(params, key, None)
+        if previous != after:
+          append_param_change(key, previous, after, source=source)
+      except Exception:
+        pass
 
     except Exception as e:
       fail_cnt += 1
@@ -695,7 +918,7 @@ def _encode_qr_value(value: Any, param_type: Any = None) -> bytes:
 
   if ParamKeyType is not None and param_type == ParamKeyType.INT:
     try:
-      return b"\x03" + _write_varint(_zigzag_encode(int(float(value))))
+      return b"\x03" + _write_varint(_zigzag_encode(_to_int(value)))
     except Exception:
       pass
 
@@ -844,6 +1067,7 @@ def _build_params_qr_payload_v4(values: Dict[str, Any]) -> Dict[str, Any]:
 def build_params_qr_payload(values: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
   if values is None:
     values = get_all_param_values_for_backup()
+  values = filter_param_backup_values(values)
 
   try:
     return _build_params_qr_payload_v3(values)
@@ -1029,6 +1253,46 @@ def parse_params_qr_payload(data: Any) -> Dict[str, Any]:
   return _parse_params_qr_payload_v2(compressed, parts[2])
 
 
+def _inferred_param_key_type(definition: Optional[Dict[str, Any]]) -> Any:
+  """Map a catalog-inferred kind onto a ParamKeyType, or None if impossible."""
+  if ParamKeyType is None or not definition:
+    return None
+  mapping = {
+    "bool": ParamKeyType.BOOL,
+    "int": ParamKeyType.INT,
+    "float": ParamKeyType.FLOAT,
+    "string": ParamKeyType.STRING,
+    "json": ParamKeyType.JSON,
+  }
+  return mapping.get(infer_type_from_setting(definition))
+
+
+def resolve_param_type(params: "Params", key: str, definition: Optional[Dict[str, Any]] = None) -> Any:
+  """The key's type, preferring the native table and falling back to the catalog.
+
+  A parameter added to carrot_settings.json is usable from the web (single
+  writes and reads already fall back) before params_pyx is rebuilt, but the
+  profile preview and apply used to call params.get_type() directly and mark
+  such a key as an error. This resolves the type the same way the write path
+  does, so all four paths agree on what a parameter is.
+  """
+  try:
+    return params.get_type(key)
+  except Exception:
+    return _inferred_param_key_type(definition)
+
+
+def _catalog_definitions() -> Dict[str, Any]:
+  # Lazy: services.settings imports this module, so importing it at load time
+  # would form a cycle.
+  try:
+    from .settings import get_settings_cached
+    _data, _groups, by_name, _groups_list = get_settings_cached()
+    return by_name or {}
+  except Exception:
+    return {}
+
+
 def _param_type_name(t: Any) -> str:
   name = getattr(t, "name", None)
   return str(name or t)
@@ -1051,7 +1315,7 @@ def _normalize_param_value(t: Any, value: Any) -> Any:
     return bool(value)
 
   if ParamKeyType is not None and t == ParamKeyType.INT:
-    return int(float(value))
+    return _to_int(value)
 
   if ParamKeyType is not None and t == ParamKeyType.FLOAT:
     return float(value)
@@ -1095,12 +1359,14 @@ def center_ratio_restore_value(value: Any, default: Optional[float]) -> float:
   return center_ratio_to_store(value, default)
 
 
-def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional[List[str]] = None) -> Dict[str, Any]:
+def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional[List[str]] = None,
+                                 source: str = "restore") -> Dict[str, Any]:
   if not HAS_PARAMS or ParamKeyType is None:
     raise RuntimeError("Params/ParamKeyType not available")
 
   selected = set(selected_keys or [])
   params = Params()
+  definitions = _catalog_definitions()
   current_values = get_param_values(list(values.keys()), {})
   entries = []
   summary = {"changed": 0, "same": 0, "skipped": 0, "invalid": 0, "selected": 0}
@@ -1113,40 +1379,62 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
     type_name = "unknown"
     normalized_value: Any = raw_value
 
-    try:
-      t = params.get_type(key)
-      type_name = _param_type_name(t)
-      if _is_unsupported_param_type(t):
-        status = "skipped"
-        reason = "unsupported type"
-        can_apply = False
-      elif key == RATIO_KEY and center_ratio_to_store is not None:
-        # entries carry what the page shows (the vehicle's ratio for 'follow the vehicle'); the write converts it back
-        # (restore_param_values_from_backup). Same only when the stored meaning matches: following the vehicle, or the
-        # same custom ratio; a ratio pinned to the vehicle's number is rewritten as 0.
-        from .settings import current_center_ratio_default
-        vehicle_ratio = current_center_ratio_default(params)
-        store = center_ratio_restore_value(raw_value, vehicle_ratio)
-        normalized_value = vehicle_ratio if store == 0.0 and vehicle_ratio is not None else store
-        try:
-          stored_now = stored_center_ratio(params.get(RATIO_KEY))
-        except Exception:
-          stored_now = None
-        if (store == 0.0 and stored_now is None and _center_ratio_raw_is_follow(params)) or \
-           (store != 0.0 and stored_now is not None and abs(stored_now - store) < 1e-6):
-          status = "same"
-          can_apply = False
-      else:
-        normalized_value = _normalize_param_value(t, raw_value)
-        current_value = current_values.get(key, "")
-        if _values_equal(t, current_value, normalized_value):
-          status = "same"
-          can_apply = False
-    except Exception as e:
-      current_value = current_values.get(key, "")
-      status = "invalid"
-      reason = str(e)
+    if key in READ_ONLY_PARAMS:
+      status = "skipped"
+      reason = "controlled by the cluster theme"
       can_apply = False
+    elif key in INTERNAL_SESSION_PARAMS:
+      status = "invalid"
+      reason = "controlled internally"
+      can_apply = False
+    elif source != "reset_defaults" and key in BACKUP_EXCLUDED_PARAMS:
+      status = "skipped"
+      reason = "excluded from backup restore"
+      can_apply = False
+    else:
+      try:
+        # Same type resolution as the write path: a not-yet-registered key is
+        # typed from its catalog definition instead of being marked invalid.
+        t = resolve_param_type(params, key, definitions.get(key))
+        if t is None:
+          status = "invalid"
+          reason = "unknown parameter"
+          can_apply = False
+        else:
+          type_name = _param_type_name(t)
+          if _is_unsupported_param_type(t):
+            status = "skipped"
+            reason = "unsupported type"
+            can_apply = False
+          elif key == RATIO_KEY and center_ratio_to_store is not None:
+            # Entries carry what the page shows (the vehicle's ratio for 'follow the
+            # vehicle'); the write converts it back (set_param_value, restoring). Same
+            # only when the stored meaning matches: following the vehicle, or the same
+            # custom ratio; a ratio pinned to the vehicle's number is rewritten as 0.
+            from .settings import current_center_ratio_default
+            vehicle_ratio = current_center_ratio_default(params)
+            store = center_ratio_restore_value(raw_value, vehicle_ratio)
+            normalized_value = vehicle_ratio if store == 0.0 and vehicle_ratio is not None else store
+            try:
+              stored_now = stored_center_ratio(params.get(RATIO_KEY))
+            except Exception:
+              stored_now = None
+            if (store == 0.0 and stored_now is None and _center_ratio_raw_is_follow(params)) or \
+               (store != 0.0 and stored_now is not None and abs(stored_now - store) < 1e-6):
+              status = "same"
+              can_apply = False
+          else:
+            raw_value = validate_vehicle_spec(key, raw_value)
+            normalized_value = _normalize_param_value(t, raw_value)
+            current_value = current_values.get(key, "")
+            if _values_equal(t, current_value, normalized_value):
+              status = "same"
+              can_apply = False
+      except Exception as e:
+        current_value = current_values.get(key, "")
+        status = "invalid"
+        reason = str(e)
+        can_apply = False
 
     is_selected = can_apply and (not selected or key in selected)
     if is_selected:
@@ -1169,14 +1457,15 @@ def preview_param_restore_values(values: Dict[str, Any], selected_keys: Optional
   }
 
 
-def restore_param_values_validated(values: Dict[str, Any], selected_keys: Optional[List[str]] = None) -> Dict[str, Any]:
-  preview = preview_param_restore_values(values, selected_keys)
+def restore_param_values_validated(values: Dict[str, Any], selected_keys: Optional[List[str]] = None,
+                                   source: str = "restore") -> Dict[str, Any]:
+  preview = preview_param_restore_values(values, selected_keys, source=source)
   apply_values = {
     entry["key"]: entry["value"]
     for entry in preview["entries"]
     if entry.get("apply")
   }
-  result = restore_param_values_from_backup(apply_values) if apply_values else {
+  result = restore_param_values_from_backup(apply_values, source=source) if apply_values else {
     "ok_cnt": 0,
     "fail_cnt": 0,
     "fails": [],

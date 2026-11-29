@@ -1,0 +1,1827 @@
+/* Settings in the 2026-11-27 design (user approved the mockup: "이걸로 가자"). Calm and typographic: groups are
+   tiles that say how many settings they hold and how many were changed; a group is a card of rows with the name on
+   the left and the value on the right; only a value that differs from its default takes the carrot accent, with
+   its default beneath it. A row opens the value sheet (big value, − and +, a ruler with the default marked).
+   Loaded last, so these rules win over the older row styles; the detail screen keeps the older layout. */
+
+.page--setting,
+.setting-sheet-backdrop {
+  --set-card: var(--md-surface-cont);
+  --set-fill: var(--c-fill);
+  --set-fill-press: var(--c-fill-press);
+  --set-line: var(--c-line);
+  --set-ink: var(--md-on-surface);
+  --set-ink2: var(--md-on-surface-var);
+  --set-ink3: var(--c-ink3);
+  --set-accent: var(--md-primary);
+  --set-shadow: var(--c-card-shadow);
+  --set-radius: var(--c-radius-card);
+}
+
+/* ── Page chrome ── */
+.page--setting #settingTabBar.setting-tabbar {
+  display: flex;
+  gap: 18px;
+  margin: 14px 0 0;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.page--setting #settingTabBar .setting-tab {
+  flex: 0 0 auto;
+  width: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--set-ink3);
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.page--setting .setting-home-sub {
+  margin: 6px 0 0;
+  padding: 0 2px;
+  color: var(--set-ink2);
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+.page--setting .setting-home-sub[hidden] {
+  display: none;
+}
+
+.page--setting #settingTabBar .setting-tab.is-active {
+  background: none;
+  color: var(--set-ink);
+}
+
+.page--setting #settingTabBar #settingTabCarrot {
+  order: -1;
+}
+
+.page--setting #settingTabBar .setting-tab:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+  border-radius: 8px;
+}
+
+.page--setting #btnSettingSearch.fab {
+  border: 0;
+  background: var(--set-card);
+  color: var(--set-ink);
+  box-shadow: var(--c-bar-shadow), inset 0 0 0 1px var(--set-line);
+}
+
+/* ── Group screen: search, the changed-settings card, favourites, tiles ── */
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > :not(.groupBtn),
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .groupBtn--favorites {
+  grid-column: 1 / -1;
+}
+
+.page--setting #carrotTabContent #groupList > .setting-inline-search-slot {
+  margin: 18px 0 4px;
+}
+
+.page--setting #carrotTabContent .setting-inline-search {
+  padding: 0 15px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--set-card);
+  box-shadow: var(--set-shadow), inset 0 0 0 1px var(--set-line);
+}
+
+.page--setting #carrotTabContent .setting-inline-search:focus-within {
+  box-shadow: var(--set-shadow), inset 0 0 0 1.5px var(--set-ink);
+}
+
+.page--setting #carrotTabContent .setting-inline-search input {
+  min-height: 46px;
+  color: var(--set-ink);
+  font-size: 16px;
+}
+
+.page--setting #carrotTabContent .setting-inline-search input::placeholder {
+  color: var(--set-ink3);
+}
+
+.page--setting #carrotTabContent .setting-inline-search__icon {
+  width: 17px;
+  height: 17px;
+  color: var(--set-ink3);
+}
+
+.page--setting #carrotTabContent .setting-inline-search__field {
+  gap: 9px;
+}
+
+/* the card that counts changed settings and switches to "changed only" */
+.page--setting .setting-changed-card {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 0;
+  margin-top: 4px;
+  padding: 16px 18px;
+  border: 0;
+  border-radius: var(--set-radius);
+  background: var(--set-card);
+  box-shadow: var(--set-shadow);
+  color: var(--set-ink);
+  text-align: left;
+  cursor: pointer;
+}
+
+.page--setting .setting-changed-card__n {
+  min-width: 46px;
+  color: var(--set-accent);
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.04em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+.page--setting .setting-changed-card__t {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.page--setting .setting-changed-card__title {
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+
+.page--setting .setting-changed-card__hint {
+  color: var(--set-ink2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.page--setting .setting-changed-card__chev {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  margin: 0 2px 0 -2px;
+  border-top: 1.7px solid var(--set-ink3);
+  border-right: 1.7px solid var(--set-ink3);
+  transform: rotate(45deg);
+}
+
+.page--setting .setting-changed-card__state:empty {
+  display: none;
+}
+
+.page--setting .setting-changed-card__state {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: var(--set-ink);
+  color: var(--set-card);
+  font-size: 13px;
+  font-weight: 650;
+}
+
+/* tiles */
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .groupBtn.btn {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  min-height: 86px;
+  margin: 0;
+  padding: 15px 16px 14px;
+  border: 0;
+  border-radius: var(--set-radius);
+  background: var(--set-card);
+  box-shadow: var(--set-shadow);
+  color: var(--set-ink);
+  font-size: 16px;
+  font-weight: 650;
+  letter-spacing: -0.025em;
+  text-align: left;
+}
+
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .groupBtn.btn::after {
+  display: none;
+}
+
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .groupBtn.btn .setting-group-label {
+  max-width: 100%;
+}
+
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .groupBtn.btn:active {
+  background: var(--set-fill);
+  transform: none;
+}
+
+@media (hover: hover) {
+  .page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .groupBtn.btn:hover {
+    background: color-mix(in srgb, var(--set-ink) 3%, var(--set-card));
+  }
+}
+
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .groupBtn.btn.active {
+  background: var(--set-card);
+  box-shadow: var(--set-shadow);
+  color: var(--set-ink);
+}
+
+/* only the split layout shows which group is open beside the list */
+.page--setting.setting-layout-split :is(#carrotTabContent #groupList, #deviceGroupList) > .groupBtn.btn.active {
+  box-shadow: var(--set-shadow), inset 0 0 0 1.5px var(--set-ink);
+}
+
+/* device groups carry no counts: shorter tiles */
+.page--setting #deviceGroupList > .groupBtn.btn {
+  justify-content: center;
+  min-height: 64px;
+}
+
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .groupBtn.btn:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.page--setting .groupBtn .setting-group-meta {
+  color: var(--set-ink3);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.page--setting .groupBtn .setting-group-meta b {
+  color: var(--set-accent);
+  font-weight: 650;
+}
+
+.page--setting #carrotTabContent #groupList.is-changed-only > .groupBtn:not(.has-changes):not(.groupBtn--favorites),
+.page--setting #carrotTabContent #groupList.is-changed-only > .setting-category-divider:not(.has-changes) {
+  display: none;
+}
+
+/* favourites: a heading and a strip of their current values */
+.page--setting #carrotTabContent #groupList > .groupBtn.groupBtn--favorites.groupBtn--strip {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 10px 12px;
+  min-height: 0;
+  margin-top: 18px;
+  padding: 0 4px;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+
+.page--setting #carrotTabContent #groupList > .groupBtn.groupBtn--favorites.groupBtn--strip:active,
+.page--setting #carrotTabContent #groupList > .groupBtn.groupBtn--favorites.groupBtn--strip.active {
+  background: none;
+  box-shadow: none;
+}
+
+.page--setting #carrotTabContent #groupList > .groupBtn--favorites .setting-group-label {
+  color: var(--set-ink2);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.page--setting #carrotTabContent #groupList > .groupBtn--favorites .setting-group-meta {
+  color: var(--set-ink2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.page--setting .setting-fav-strip {
+  display: flex;
+  grid-column: 1 / -1;
+  gap: 10px;
+  margin: 0 -4px;
+  padding: 0 0 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.page--setting .setting-fav-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.page--setting .setting-fav {
+  display: flex;
+  flex: 0 0 132px;
+  flex-direction: column;
+  gap: 0;
+  padding: 14px 15px 13px;
+  border-radius: var(--set-radius);
+  background: var(--set-card);
+  box-shadow: var(--set-shadow);
+}
+
+.page--setting .setting-fav__k {
+  height: 18px;
+  overflow: hidden;
+  color: var(--set-ink2);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.page--setting .setting-fav__v {
+  margin-top: 10px;
+  overflow: hidden;
+  color: var(--set-ink);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+.page--setting .setting-fav.is-changed .setting-fav__v {
+  color: var(--set-accent);
+}
+
+.page--setting .setting-fav__d {
+  margin-top: 6px;
+  color: var(--set-ink3);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* category labels */
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .setting-category-divider {
+  justify-content: flex-start;
+  margin: 18px 0 0;
+  min-height: 0;
+  padding: 0 4px;
+  border: 0;
+}
+
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .setting-category-divider > span {
+  display: none;
+}
+
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList) > .setting-category-divider > strong {
+  color: var(--set-ink2);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+/* ── Group screen header: "‹ 설정", the group name as the page title, "38개 중 17개 바꿈" ── */
+.page--setting #settingScreenItems > .row-between,
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) > .row-between {
+  display: block;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+.page--setting #settingScreenItems > .row-between > #groupMeta {
+  display: none !important;
+}
+
+.page--setting #itemsTitle.section-title,
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) #itemsTitle {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin: 0;
+  color: var(--set-ink);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.035em;
+  line-height: 1.15;
+}
+
+.page--setting #itemsTitle .setting-title-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 44px;
+  margin-left: -2px;
+  color: var(--set-ink2);
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) #itemsTitle .setting-title-backIcon {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 9px;
+  height: 9px;
+  margin: 0 2px 0 4px;
+  border: 0;
+  border-left: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  border-radius: 0;
+  background: none;
+  color: inherit;
+  transform: rotate(45deg);
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) #itemsTitle:active .setting-title-backIcon {
+  background: none;
+  transform: rotate(45deg) translateX(-1px);
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) #itemsTitle .setting-title-text {
+  font-size: 30px;
+  line-height: 1.15;
+}
+
+.page--setting #itemsTitle .setting-title-backIcon svg {
+  display: none;
+}
+
+.page--setting .setting-items-sub {
+  margin: 6px 0 0;
+  color: var(--set-ink2);
+  font-size: 14px;
+  letter-spacing: -0.01em;
+}
+
+.page--setting .setting-items-sub b {
+  color: var(--set-accent);
+  font-weight: 650;
+}
+
+.page--setting .setting-items-sub[hidden] {
+  display: none;
+}
+
+/* ── Filter above a list: All / Changed as chips ── */
+.page--setting .setting-filter {
+  display: flex;
+  gap: 8px;
+  margin: 18px 0 4px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+
+.page--setting .setting-filter__option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 15px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--set-card);
+  box-shadow: inset 0 0 0 1px var(--set-line);
+  color: var(--set-ink2);
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.page--setting .setting-filter__option[aria-checked="true"] {
+  background: var(--set-ink);
+  box-shadow: none;
+  color: var(--md-surface);
+}
+
+.page--setting .setting-filter__count {
+  color: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  opacity: 0.7;
+  font-variant-numeric: tabular-nums;
+}
+
+.page--setting .setting-filter__option:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.page--setting .setting-items--changed-only .setting:not(.is-changed),
+.page--setting .setting-items--changed-only .setting-section-block:not(:has(.setting.is-changed)) {
+  display: none;
+}
+
+.page--setting .setting-items--changed-only:not(:has(.setting.is-changed))::after {
+  content: attr(data-changed-empty);
+  display: block;
+  padding: 32px 0;
+  color: var(--set-ink2);
+  font-size: 14px;
+  text-align: center;
+}
+
+/* ── Sections: a label over a card of rows ── */
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-section-block {
+  gap: 0;
+  margin: 0;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-group-card__title {
+  margin: 28px 4px 10px;
+  padding: 0;
+  border: 0;
+  color: var(--set-ink2);
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-section-block > .setting-group-card {
+  padding: 0;
+  border: 0;
+  border-radius: var(--set-radius);
+  background: var(--set-card);
+  box-shadow: var(--set-shadow);
+  overflow: hidden;
+}
+
+/* ── Row ── */
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row,
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-group-card__body > .setting.setting--row {
+  min-height: 56px;
+  margin: 0;
+  padding: 9px 18px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* inset hairline between rows, drawn as a background so pressed rows keep it */
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row + .setting.setting--row {
+  background-image: linear-gradient(var(--set-line), var(--set-line));
+  background-position: 18px 0;
+  background-size: calc(100% - 36px) 1px;
+  background-repeat: no-repeat;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row:active {
+  background-color: var(--set-fill);
+}
+
+@media (hover: hover) {
+  .page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row:hover {
+    background-color: color-mix(in srgb, var(--set-ink) 3%, transparent);
+  }
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row:focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .settingTop,
+.page--setting.setting-layout-split :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .settingTop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 38px;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .setting-title-row {
+  gap: 6px;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .title.setting-marquee {
+  overflow: hidden;
+  white-space: normal;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .title .setting-marquee__content {
+  display: -webkit-box;
+  min-width: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  animation: none;
+  transform: none;
+  will-change: auto;
+  color: var(--set-ink);
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.32;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-row-value {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 1px;
+  max-width: 44vw;
+  text-align: right;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-row-value__text {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--set-ink);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting-row-value__default {
+  display: none;
+  color: var(--set-ink3);
+  font-size: 12px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row.is-changed .setting-row-value__text {
+  color: var(--set-accent);
+  font-weight: 650;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row.is-changed .setting-row-value__default {
+  display: block;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .setting-actions,
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .setting-row-ctrl-holder {
+  display: none;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .ctrl--toggle {
+  justify-self: end;
+  width: auto;
+}
+
+/* ── Wide screens: rows in two columns inside each card ── */
+@media (min-width: 1100px) {
+  .page--setting #settingScreenItems .setting-section-block > .setting-group-card > .setting-group-card__body {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .page--setting #settingScreenItems .setting-section-block > .setting-group-card > .setting-group-card__body > .setting.setting--row {
+    background-image: linear-gradient(var(--set-line), var(--set-line));
+    background-position: 18px 0;
+    background-size: calc(100% - 36px) 1px;
+    background-repeat: no-repeat;
+  }
+
+  .page--setting #settingScreenItems .setting-section-block > .setting-group-card > .setting-group-card__body > .setting.setting--row:nth-child(-n + 2) {
+    background-image: none;
+  }
+}
+
+@media (min-width: 720px) {
+  .page--setting :is(#carrotTabContent #groupList, #deviceGroupList) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* ── Value sheet ── */
+.setting-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 160;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: transparent;
+  transition: background-color 0.2s ease;
+}
+
+.setting-sheet-backdrop.is-open {
+  background: var(--c-scrim);
+}
+
+.setting-sheet {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 560px;
+  max-height: min(90dvh, 760px);
+  overflow-x: hidden;
+  overflow-y: auto;
+  padding: 8px 22px calc(26px + env(safe-area-inset-bottom, 0px));
+  border-radius: 30px 30px 0 0;
+  background: var(--c-sheet);
+  color: var(--set-ink);
+  font-family: var(--font-sans);
+  word-break: keep-all;
+  transform: translateY(100%);
+  transition: transform 0.24s cubic-bezier(0.2, 0, 0, 1);
+  overscroll-behavior: contain;
+}
+
+.setting-sheet-backdrop.is-open .setting-sheet {
+  transform: translateY(0);
+}
+
+.setting-sheet:focus {
+  outline: none;
+}
+
+.setting-sheet__grip {
+  width: 38px;
+  height: 5px;
+  margin: 0 auto 14px;
+  flex: none;
+  border-radius: 3px;
+  background: var(--set-ink3);
+  opacity: 0.5;
+}
+
+.setting-sheet__head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+}
+
+.setting-sheet__kicker {
+  margin-bottom: 3px;
+  color: var(--set-ink2);
+  font-size: 13px;
+}
+
+.setting-sheet__title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.setting-sheet__close {
+  display: inline-grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--set-fill);
+  color: var(--set-ink);
+  cursor: pointer;
+}
+
+.setting-sheet__close svg {
+  width: 13px;
+  height: 13px;
+}
+
+.setting-sheet__control {
+  margin-top: 26px;
+}
+
+/* stepper: − value + */
+.setting-sheet__control--stepper .ctrl {
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr) 56px;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.setting-sheet__control--stepper .setting-value-arrow {
+  display: inline-grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--set-fill);
+  box-shadow: none;
+  color: var(--set-ink);
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.setting-sheet__control--stepper .setting-value-arrow:active,
+.setting-sheet__control--stepper .setting-value-arrow.is-holding {
+  background: var(--set-fill-press);
+}
+
+.setting-sheet__control--stepper .val {
+  min-width: 0;
+  min-height: 64px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--set-ink);
+  font-family: var(--font-sans);
+  font-size: 64px;
+  font-weight: 650;
+  letter-spacing: -0.045em;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  cursor: text;
+}
+
+.setting-sheet.is-changed .setting-sheet__control--stepper .val {
+  color: var(--set-accent);
+}
+
+.setting-sheet__meta {
+  margin-top: 8px;
+  color: var(--set-ink3);
+  font-size: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.setting-sheet__control:not(.setting-sheet__control--stepper) + .setting-sheet__meta {
+  text-align: left;
+}
+
+/* choices */
+.setting-sheet__control--segmented .ctrl,
+.setting-sheet__control--toggle .ctrl {
+  display: block;
+  width: 100%;
+}
+
+.setting-sheet__control--segmented .val,
+.setting-sheet__control--toggle .val {
+  display: none;
+}
+
+.setting-sheet__control--segmented .setting-segments {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(56px, 1fr));
+  gap: 8px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+.setting-sheet__control--segmented .setting-segment {
+  min-height: 50px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--set-fill);
+  box-shadow: none;
+  color: var(--set-ink);
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.setting-sheet__control--segmented .setting-segment.is-active {
+  background: var(--set-ink);
+  color: var(--c-sheet);
+}
+
+.setting-sheet.is-changed .setting-sheet__control--segmented .setting-segment.is-active {
+  background: var(--set-accent);
+  color: var(--md-on-primary);
+}
+
+.setting-sheet__control--list .setting-segments {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  overflow: hidden;
+  border-radius: 16px;
+  background: var(--set-fill);
+}
+
+.setting-sheet__control--list .setting-segment,
+.setting-sheet__control--list .setting-segment.is-active,
+.setting-sheet.is-changed .setting-sheet__control--list .setting-segment.is-active {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 50px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--set-ink);
+  font-size: 15px;
+  font-weight: 500;
+  text-align: left;
+}
+
+.setting-sheet__control--list .setting-segment + .setting-segment {
+  background-image: linear-gradient(var(--set-line), var(--set-line));
+  background-position: 16px 0;
+  background-size: calc(100% - 32px) 1px;
+  background-repeat: no-repeat;
+}
+
+.setting-sheet__control--list .setting-segment.is-active {
+  font-weight: 700;
+}
+
+.setting-sheet__control--list .setting-segment.is-active::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 6px;
+  height: 12px;
+  margin: -3px 4px 0 12px;
+  border-right: 2px solid currentColor;
+  border-bottom: 2px solid currentColor;
+  transform: rotate(45deg);
+}
+
+.setting-sheet.is-changed .setting-sheet__control--list .setting-segment.is-active {
+  color: var(--set-accent);
+}
+
+.setting-sheet__control--toggle {
+  display: flex;
+  justify-content: flex-end;
+}
+
+/* ruler: the value sits under the needle, the dot is the default */
+.setting-sheet__ruler {
+  position: relative;
+  height: 70px;
+  margin: 26px -22px 0;
+  overflow: hidden;
+  touch-action: none;
+  cursor: grab;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 22%, #000 78%, transparent);
+}
+
+.setting-sheet__ruler.is-dragging {
+  cursor: grabbing;
+}
+
+.setting-sheet__ruler[hidden] {
+  display: none;
+}
+
+.setting-sheet__ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.setting-sheet__tick {
+  position: absolute;
+  top: 14px;
+  width: 2px;
+  height: 12px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--set-ink3);
+}
+
+.setting-sheet__tick.is-major {
+  height: 22px;
+  background: var(--set-ink2);
+}
+
+.setting-sheet__tick-label {
+  position: absolute;
+  top: 44px;
+  color: var(--set-ink3);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  transform: translateX(-50%);
+  white-space: nowrap;
+}
+
+.setting-sheet__default-dot {
+  position: absolute;
+  top: 4px;
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-radius: 50%;
+  background: var(--set-ink2);
+}
+
+.setting-sheet__needle {
+  position: absolute;
+  top: 8px;
+  left: 50%;
+  width: 3px;
+  height: 32px;
+  margin-left: -1.5px;
+  border-radius: 2px;
+  background: var(--set-accent);
+  pointer-events: none;
+}
+
+.setting-sheet__tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 18px;
+}
+
+.setting-sheet__steps {
+  display: flex;
+  gap: 6px;
+}
+
+.setting-sheet__step {
+  min-width: 42px;
+  height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--set-fill);
+  color: var(--set-ink2);
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.setting-sheet__step[aria-checked="true"] {
+  background: var(--set-ink);
+  color: var(--c-sheet);
+}
+
+.setting-sheet__tools-label {
+  color: var(--set-ink2);
+  font-size: 14px;
+}
+
+.setting-sheet__unit.setting-unit-cycle {
+  min-width: 56px;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--set-ink);
+  color: var(--c-sheet);
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.setting-sheet__descr {
+  margin: 20px 0 0;
+  padding-top: 18px;
+  border-top: 1px solid var(--set-line);
+  color: var(--set-ink2);
+  font-size: 15px;
+  line-height: 1.55;
+  letter-spacing: -0.01em;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.setting-sheet__key {
+  display: none;
+  margin-top: 10px;
+  color: var(--set-ink3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.setting-sheet__acts {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 10px;
+  margin-top: 20px;
+}
+
+.setting-sheet__reset,
+.setting-sheet__detail {
+  min-height: 50px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 15px;
+  background: var(--set-fill);
+  color: var(--set-ink);
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+
+.setting-sheet__reset[hidden] {
+  display: none;
+}
+
+.setting-sheet :is(.setting-sheet__reset, .setting-sheet__detail, .setting-sheet__close, .setting-value-arrow):active {
+  background: var(--set-fill-press);
+}
+
+.setting-sheet :is(button, input):focus-visible {
+  outline: 2px solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+/* a real minus sign in the sheet (the shared control writes a hyphen) */
+.setting-sheet__control--stepper .setting-value-arrow--prev {
+  font-size: 0;
+}
+
+.setting-sheet__control--stepper .setting-value-arrow--prev::before {
+  content: "\2212";
+  font-size: 28px;
+}
+
+@media (min-width: 720px) {
+  .setting-sheet-backdrop {
+    align-items: center;
+  }
+
+  .setting-sheet {
+    border-radius: 26px;
+    padding-bottom: 22px;
+    transform: translateY(16px);
+    opacity: 0;
+    transition: transform 0.2s cubic-bezier(0.2, 0, 0, 1), opacity 0.2s ease;
+  }
+
+  .setting-sheet-backdrop.is-open .setting-sheet {
+    opacity: 1;
+  }
+
+  .setting-sheet__grip {
+    display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .setting-sheet-backdrop,
+  .setting-sheet {
+    transition: none;
+  }
+}
+
+/* Row marks: the risk note is quiet text, the favourite mark is ink3 */
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .setting-risk-badge {
+  min-height: 0;
+  padding: 1px 7px;
+  border: 0;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--md-warning) 16%, transparent);
+  color: var(--md-warning);
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+}
+
+.page--setting :is(#settingScreenItems, #settingInlineSearchResults) .setting.setting--row .setting-favorite-mark {
+  color: var(--set-ink3);
+}
+
+/* Detail screen: the older control layout, inside the same card with the card's padding */
+.page--setting #settingScreenItems .setting-group-card .setting:not(.setting--row) {
+  padding: 16px 18px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Split layout: the group column is narrow, so groups become one-line rows (name left, counts right) */
+.page--setting.setting-layout-split :is(#carrotTabContent #groupList, #deviceGroupList) {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+.page--setting.setting-layout-split :is(#carrotTabContent #groupList, #deviceGroupList) > .groupBtn.btn:not(.groupBtn--strip) {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 50px;
+  padding: 0 14px;
+  border-radius: 14px;
+  font-size: 15px;
+}
+
+.page--setting.setting-layout-split .groupBtn .setting-group-meta {
+  flex: 0 0 auto;
+  font-size: 12px;
+}
+
+.page--setting.setting-layout-split .setting-changed-card {
+  min-height: 64px;
+  padding: 12px 14px;
+}
+
+.page--setting.setting-layout-split .setting-changed-card__n {
+  min-width: 0;
+  font-size: 28px;
+}
+
+.page--setting.setting-layout-split .setting-fav {
+  flex-basis: 116px;
+  padding: 12px;
+}
+
+/* Phones: the favourites strip runs to the screen edge (the screens clip at the edge, not at the gutter), and the
+   settings menu is a small round button at the top right instead of a large floating one over the tiles. */
+@media (aspect-ratio < 13/10) and (max-width: 639px), (aspect-ratio < 13/10) and (max-height: 649px) {
+  .page.page--setting:not(.setting-layout-split) > .page-fab-layer--setting {
+    top: 12px;
+    right: max(var(--page-gutter-inline, 20px), env(safe-area-inset-right, 0px));
+    bottom: auto;
+  }
+}
+
+.page--setting .page-fab-layer--setting .setting-fab-menu {
+  --fab-size: 40px;
+  transform-origin: right top;
+}
+
+.page--setting .page-fab-layer--setting .setting-fab-actions {
+  top: calc(var(--fab-size) + 10px);
+  bottom: auto;
+  transform: translateY(-8px) scale(0.96);
+  transform-origin: right top;
+}
+
+.page--setting .page-fab-layer--setting .setting-fab-menu.is-open .setting-fab-actions {
+  transform: translateY(0) scale(1);
+}
+
+.page--setting #btnSettingSearch.fab {
+  --fab-size: 40px;
+  width: var(--fab-size);
+  height: var(--fab-size);
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  box-shadow: var(--c-card-shadow), inset 0 0 0 1px var(--set-line);
+}
+
+.page--setting #btnSettingSearch.fab svg {
+  width: 18px;
+  height: 18px;
+}
+
+.page-fab-layer--setting .setting-fab-action {
+  border: 0;
+  border-radius: 14px;
+  background: var(--c-sheet);
+  box-shadow: var(--c-bar-shadow), inset 0 0 0 1px var(--c-line);
+  color: var(--md-on-surface);
+  font-weight: 650;
+}
+
+/* the title row leaves room for the menu button */
+.page--setting:not(.setting-layout-split) #settingTabBar.setting-tabbar,
+.page--setting:not(.setting-layout-split) #itemsTitle .setting-title-back {
+  padding-right: 52px;
+}
+
+/* ── Device tab (user request 2026-11-27: "디바이스 탭 항목들 깨지고 문제가 많다, 완성도 올려") ──
+   The same card-of-rows language as the carrotpilot lists: the name on the left with its note beneath, the value or
+   control on the right of the same line, inset hairlines between rows, pill buttons. Panels (remote support,
+   My Traverse key, Jetson) get the card's padding, key/value rows and the same pills. */
+.page--setting #deviceItems .setting-section-block {
+  margin: 18px 0 0;
+}
+
+.page--setting #deviceItems .setting-section-block > .setting-group-card {
+  padding: 0;
+  border: 0;
+  border-radius: var(--set-radius);
+  background: var(--set-card);
+  box-shadow: var(--set-shadow);
+  overflow: hidden;
+}
+
+.page--setting #deviceItems .setting.device-setting {
+  min-height: 56px;
+  margin: 0;
+  padding: 11px 18px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+
+.page--setting #deviceItems .setting.device-setting + .setting.device-setting {
+  background-image: linear-gradient(var(--set-line), var(--set-line));
+  background-position: 18px 0;
+  background-size: calc(100% - 36px) 1px;
+  background-repeat: no-repeat;
+}
+
+.page--setting #deviceItems .setting.device-setting .settingTop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 14px;
+  min-height: 34px;
+}
+
+.page--setting #deviceItems .setting.device-setting .settingTop > .ctrl,
+.page--setting #deviceItems .setting.device-setting .ctrl {
+  display: flex;
+  grid-column: auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  width: auto;
+  max-width: 56vw;
+  min-width: 0;
+  margin: 0;
+}
+
+.page--setting #deviceItems .setting.device-setting .title {
+  color: var(--set-ink);
+  font-size: 16px;
+  font-weight: 400;
+  letter-spacing: -0.02em;
+  line-height: 1.32;
+}
+
+.page--setting #deviceItems .setting.device-setting .descr {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  margin-top: 3px;
+  color: var(--set-ink2);
+  font-size: 13px;
+  line-height: 1.4;
+  letter-spacing: -0.01em;
+}
+
+.page--setting #deviceItems .setting.device-setting .device-value,
+.page--setting #deviceItems .setting.device-setting .ctrl > .title.muted {
+  overflow: hidden;
+  max-width: 100%;
+  color: var(--set-ink2);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  text-align: right;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+
+/* buttons in rows and panels: pills on the shared fill; filled = ink; danger = red text */
+.page--setting #deviceItems :is(.setting.device-setting, .remote-support) .smallBtn,
+.page--setting #deviceItems :is(.setting.device-setting, .remote-support) .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 34px;
+  height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--set-fill);
+  background-image: none;
+  box-shadow: none;
+  color: var(--set-ink);
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  text-decoration: none;
+  transform: none;
+}
+
+.page--setting #deviceItems :is(.setting.device-setting, .remote-support) .smallBtn:active {
+  background: var(--set-fill-press);
+}
+
+.page--setting #deviceItems :is(.setting.device-setting, .remote-support) .btn--filled {
+  background: var(--set-ink);
+  color: var(--set-card);
+}
+
+.page--setting #deviceItems :is(.setting.device-setting, .remote-support) .btn--danger,
+.page--setting #deviceItems :is(.setting.device-setting, .remote-support) .smallBtn.btn--danger {
+  border: 0;
+  background: var(--set-fill);
+  color: var(--c-danger);
+}
+
+.page--setting #deviceItems .setting.device-setting button.is-device-disabled,
+.page--setting #deviceItems :is(.setting.device-setting, .remote-support) .smallBtn:disabled {
+  border: 0;
+  background: var(--set-fill);
+  color: var(--set-ink3);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.page--setting #deviceItems .device-setting--disabled .title {
+  color: var(--set-ink2);
+}
+
+/* selects: a pill with a chevron */
+.page--setting #deviceItems .device-select,
+.page--setting #deviceItems .remote-support__form select {
+  min-height: 34px;
+  height: 34px;
+  max-width: 100%;
+  padding: 0 32px 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--set-ink2) 50%) calc(100% - 17px) 50% / 5px 5px no-repeat,
+    linear-gradient(-45deg, transparent 50%, var(--set-ink2) 50%) calc(100% - 12px) 50% / 5px 5px no-repeat,
+    var(--set-fill);
+  color: var(--set-ink);
+  font-size: 14px;
+  font-weight: 600;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.page--setting #deviceItems .remote-support__form select {
+  width: 100%;
+  height: 44px;
+  min-height: 44px;
+  border-radius: 13px;
+}
+
+/* SSH key row: the key shows in a field with its two actions beneath */
+.page--setting #deviceItems .setting.device-setting.device-setting--ssh .settingTop {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.page--setting #deviceItems .setting.device-setting.device-setting--ssh .ctrl {
+  display: block;
+  justify-content: stretch;
+  width: 100%;
+  max-width: none;
+}
+
+.page--setting #deviceItems .setting.device-setting.device-setting--ssh :is(.device-ssh-form, .setting-form-shell, .setting-form-control) {
+  width: 100%;
+  min-width: 0;
+}
+
+.page--setting #deviceItems .device-setting--ssh .setting-form-control__surface {
+  min-height: 46px;
+  border: 0;
+  border-radius: 13px;
+  background: var(--set-fill);
+  box-shadow: none;
+  color: var(--set-ink);
+}
+
+.page--setting #deviceItems .device-setting--ssh .setting-form-control__actions {
+  gap: 8px;
+}
+
+.page--setting #deviceItems .device-setting--ssh .setting-form-control__action.smallBtn {
+  flex: 1 1 0;
+}
+
+/* switches drawn by the panels (remote support) */
+.page--setting #deviceItems .device-toggle__input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.page--setting #deviceItems .device-toggle__slider {
+  position: relative;
+  flex: 0 0 auto;
+  width: 50px;
+  height: 30px;
+  border-radius: 15px;
+  background: var(--set-fill);
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.page--setting #deviceItems .device-toggle__slider::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--c-knob-off);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18);
+  transition: transform 0.18s ease, background 0.15s ease;
+}
+
+.page--setting #deviceItems .device-toggle__input:checked + .device-toggle__slider {
+  background: var(--set-ink);
+}
+
+.page--setting #deviceItems .device-toggle__input:checked + .device-toggle__slider::after {
+  transform: translateX(20px);
+  background: var(--set-card);
+}
+
+/* panels */
+.page--setting #deviceItems .remote-support {
+  padding: 6px 18px 18px;
+}
+
+.page--setting #deviceItems .remote-support__heading {
+  padding: 18px 0 10px;
+  border-top: 1px solid var(--set-line);
+}
+
+.page--setting #deviceItems .remote-support__heading:first-child {
+  padding-top: 12px;
+  border-top: 0;
+}
+
+.page--setting #deviceItems .remote-support__heading h3 {
+  color: var(--set-ink);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.page--setting #deviceItems .remote-support__heading > span {
+  color: var(--set-ink3);
+  font-size: 13px;
+}
+
+.page--setting #deviceItems .remote-support .remote-support__power {
+  padding: 4px 0 14px;
+  color: var(--set-ink);
+  font-size: 16px;
+}
+
+.page--setting #deviceItems .remote-support__details {
+  gap: 0;
+  margin: 0 0 14px;
+}
+
+.page--setting #deviceItems .remote-support__details > div {
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--set-line);
+}
+
+.page--setting #deviceItems .remote-support__details > div:first-child {
+  border-top: 0;
+}
+
+.page--setting #deviceItems .remote-support dt {
+  color: var(--set-ink2);
+  font-size: 14px;
+}
+
+.page--setting #deviceItems .remote-support dd {
+  color: var(--set-ink);
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.page--setting #deviceItems .remote-support__actions {
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.page--setting #deviceItems .remote-support .smallBtn {
+  height: 40px;
+  min-height: 40px;
+  padding: 0 16px;
+}
+
+.page--setting #deviceItems .remote-support__message {
+  color: var(--set-ink2);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
+.page--setting #deviceItems .remote-support__error {
+  color: var(--c-danger);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.page--setting #deviceItems .remote-support__field {
+  color: var(--set-ink2);
+  font-size: 13px;
+}
+
+.page--setting #deviceItems .remote-support textarea,
+.page--setting #deviceItems .remote-support input[type="text"],
+.page--setting #deviceItems .remote-support input[type="password"] {
+  border: 0;
+  border-radius: 13px;
+  background: var(--set-fill);
+  color: var(--set-ink);
+}
+
+.page--setting #deviceItems .remote-support__keys li {
+  border-bottom-color: var(--set-line);
+}
+
+.page--setting #deviceItems .remote-support__checkbox {
+  color: var(--set-ink);
+  font-size: 15px;
+}
+
+.page--setting #deviceItems .remote-support__checkbox input {
+  accent-color: var(--set-ink);
+}
+
+/* network: the connection state under each Wi-Fi name */
+.page--setting #deviceItems .wifi-view-status {
+  color: var(--set-ink2);
+}
+
+.page--setting #deviceItems .wifi-view-status.is-connected {
+  color: var(--md-success);
+}
+
+/* device tiles: the name and a short line about what is inside */
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList)#deviceGroupList {
+  margin-top: 18px;
+}
+
+.page--setting :is(#carrotTabContent #groupList, #deviceGroupList)#deviceGroupList > .groupBtn.btn {
+  justify-content: space-between;
+  min-height: 78px;
+}
+
+.page--setting #deviceGroupList .setting-group-meta {
+  color: var(--set-ink3);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
+.page--setting.setting-tab-device .setting-home-sub {
+  display: none;
+}
+
+/* a value button (주행 성향: 표준) reads as a value with a chevron, like a carrotpilot row */
+.page--setting #deviceItems .setting.device-setting .val.value-surface {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 34px;
+  padding: 0 2px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--set-ink2);
+  font-family: var(--font-sans);
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.page--setting #deviceItems .setting.device-setting .val.value-surface::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-top: 1.7px solid var(--set-ink3);
+  border-right: 1.7px solid var(--set-ink3);
+  transform: rotate(45deg);
+}
+
+/* Wi-Fi signal: quiet text, not a bordered box */
+.page--setting #deviceItems .wifi-view-row .ctrl > .wifi-view-status {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--set-ink2);
+  font-size: 15px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Split layout at any width: a group column wide enough for the title, search, counts and favourites (it was
+   208–260 px, which clipped them on an unfolded Fold), and a compact header so it all fits in one column. */
+.page.page--setting {
+  --setting-landscape-left-width: clamp(272px, 34vw, 360px);
+}
+
+.page--setting.setting-layout-split #settingTabBar.setting-tabbar {
+  gap: 14px;
+  margin-top: 4px;
+  padding-right: 0;
+}
+
+.page--setting.setting-layout-split #settingTabBar .setting-tab {
+  font-size: 22px;
+}
+
+.page--setting.setting-layout-split .setting-home-sub {
+  overflow: hidden;
+  font-size: 13px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.page--setting.setting-layout-split #carrotTabContent #groupList > .setting-inline-search-slot {
+  margin-top: 14px;
+}
+
+.page--setting.setting-layout-split .setting-changed-card {
+  gap: 12px;
+}
+
+.page--setting.setting-layout-split .setting-changed-card__title {
+  font-size: 15px;
+}
+
+.page--setting.setting-layout-split .setting-changed-card__hint {
+  font-size: 12px;
+}
+
+/* the group list is beside the items, so the items need no "‹ 설정" row */
+.page--setting.setting-layout-split :is(#settingScreenItems, #settingInlineSearchResults) #itemsTitle .setting-title-back {
+  display: none;
+}
+
+.page--setting.setting-layout-split :is(#settingScreenItems, #settingInlineSearchResults) #itemsTitle .setting-title-text {
+  font-size: 26px;
+}
+
+.page--setting.setting-layout-split #settingScreenItems .setting-items-sub {
+  margin-top: 4px;
+}
+
+/* split layout: the menu button sits at the top right of the page, not over the group list */
+.page.page--setting.setting-layout-split > .page-fab-layer--setting {
+  top: 14px;
+  right: 20px;
+  bottom: auto;
+  left: auto;
+  width: auto;
+}
+
+.page.page--setting.setting-layout-split > .page-fab-layer--setting .setting-fab-menu {
+  position: relative;
+}
+
+.page--setting.setting-layout-split #itemsTitle .setting-title-text {
+  padding-right: 52px;
+}
+
+/* the device tab has no changed-count line, and its groups are one-line rows in the split column too */
+.page--setting.setting-tab-device .setting-items-sub {
+  display: none;
+}
+
+.page--setting.setting-layout-split :is(#carrotTabContent #groupList, #deviceGroupList)#deviceGroupList > .groupBtn.btn {
+  justify-content: space-between;
+  min-height: 50px;
+}
+
+.page--setting.setting-layout-split #deviceGroupList {
+  margin-top: 14px;
+}
+
+/* Big screens: the items keep a readable width instead of stretching name and value 1500 px apart */
+.page--setting.setting-layout-split :is(#settingScreenItems, #settingInlineSearchResults) > * {
+  max-width: 1080px;
+}

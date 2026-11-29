@@ -23,6 +23,15 @@ RAW_OPTIONAL_SERVICES: tuple[str, ...] = (
   "peripheralState",
   "wideRoadCameraState",
   "carControl",
+  # Per-target radar tracks. Requested only while the Drive Insights forward
+  # view is open, so the device opens this socket on demand rather than always.
+  "liveTracks",
+  # AR anchor inputs. 20Hz each, so they are requested only while the AR
+  # overlay holds an "ar" activity lease - never on the always-on overlay path.
+  "cameraOdometry",
+  "livePose",
+  # carrotNavi (TMap guidance from the carrot navi app) is not a service on this
+  # branch's cereal, so it is not offered here.
 )
 
 DEFAULT_RAW_SERVICES: tuple[str, ...] = RAW_CORE_SERVICES + RAW_OPTIONAL_SERVICES

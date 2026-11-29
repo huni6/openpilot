@@ -47,18 +47,30 @@ def parts():
   return data, groups, by_name, groups_list
 
 
-def test_listing_shows_the_vehicle_default_or_hides_the_entry():
-  data, groups, by_name, groups_list = ssettings.with_center_ratio_default(parts(), 0.5)
+def test_vehicle_spec_defaults_hold_only_the_ratio():
+  assert ssettings.current_vehicle_spec_defaults(FakeParams({"CarParamsPersistent": cp_bytes(0.5)})) == {
+    "VehicleCenterToFrontRatio": pytest.approx(0.5)}
+  assert ssettings.current_vehicle_spec_defaults(FakeParams({})) == {}
+
+
+def test_listing_shows_the_vehicle_default_or_hides_the_entry(monkeypatch):
+  from openpilot.selfdrive.carrot.server.features import settings as fsettings
+  monkeypatch.setattr(fsettings, "HAS_PARAMS", False)
+  data, groups, by_name, groups_list = ssettings.with_vehicle_spec_defaults(parts(), {"VehicleCenterToFrontRatio": 0.5})
   assert by_name["VehicleCenterToFrontRatio"]["default"] == 0.5
   assert next(p for p in data["params"] if p["name"] == "VehicleCenterToFrontRatio")["default"] == 0.5
-  data, groups, by_name, groups_list = ssettings.with_center_ratio_default(parts(), None)
-  assert "VehicleCenterToFrontRatio" not in by_name
-  assert all(p["name"] != "VehicleCenterToFrontRatio" for items in groups.values() for p in items)
-  cats = ssettings.build_menu_categories(data, by_name)
-  names = [n for c in cats for g in c["groups"] for s in g["sections"] for n in s["items"]]
-  assert "VehicleCenterToFrontRatio" not in names and "ClampEnable" in names and "LanelessCurvature" in names
-  count = {g["group"]: g["count"] for g in groups_list}
-  assert count["차량 제원"] == 0
+
+  # Before the car is known the entry has no default and the catalog the web
+  # receives leaves it out, menu tree included.
+  base = parts()
+  monkeypatch.setitem(ssettings.settings_cache, "categories", ssettings.build_menu_categories(base[0], base[2]))
+  unknown = ssettings.with_vehicle_spec_defaults(base, {})
+  assert unknown[2]["VehicleCenterToFrontRatio"]["default"] is None
+  payload = fsettings._settings_catalog_payload(unknown, vehicle_brand="hyundai")
+  listed = {item["name"] for items in payload["items_by_group"].values() for item in items}
+  assert "VehicleCenterToFrontRatio" not in listed and "ClampEnable" in listed and "LanelessCurvature" in listed
+  names = [n for c in payload["categories"] for g in c["groups"] for s in g["sections"] for n in s["items"]]
+  assert "VehicleCenterToFrontRatio" not in names and "ClampEnable" in names
 
 
 def test_shown_value_is_the_effective_ratio(monkeypatch):
@@ -73,7 +85,7 @@ def test_saving_stores_zero_for_the_vehicles_own_ratio_and_rejects_bad_values(mo
   written = {}
   monkeypatch.setattr(sparams, "HAS_PARAMS", True)
   monkeypatch.setattr(sparams, "Params", lambda: NS())
-  monkeypatch.setattr(sparams, "put_typed", lambda params, key, value: written.__setitem__(key, value))
+  monkeypatch.setattr(sparams, "put_typed", lambda params, key, value, p=None: written.__setitem__(key, value))
   monkeypatch.setattr(ssettings, "current_center_ratio_default", lambda params=None: 0.5)
   sparams.set_param_value("VehicleCenterToFrontRatio", 0.5)
   assert written["VehicleCenterToFrontRatio"] == 0.0
@@ -90,20 +102,26 @@ def test_api_rejects_a_percentage_instead_of_clamping_it(monkeypatch):
   calls = []
   monkeypatch.setitem(ssettings.settings_cache, "path", str(CATALOG))
   monkeypatch.setitem(ssettings.settings_cache, "data", None)
-  def set_param_value(name, value):
+  def set_param_value(name, value, p=None, **_kwargs):
     calls.append((name, value))
     if name == "VehicleCenterToFrontRatio":
       sparams.center_ratio_to_store(value, 0.5)
   monkeypatch.setattr(fparams, "set_param_value", set_param_value)
+  monkeypatch.setattr(fparams, "is_drive_engaged", lambda request: False)
+  monkeypatch.setattr(sparams, "HAS_PARAMS", False)   # no device: the catalog read must not reach native Params
+  monkeypatch.setattr(fparams, "append_param_change", lambda *a, **k: None)
 
   class Req:
+    app = {}
+    query = {}
+
     def __init__(self, body):
       self.body = body
 
     async def json(self):
       return self.body
   res = asyncio.run(fparams.api_param_set(Req({"name": "VehicleCenterToFrontRatio", "value": 70})))
-  assert res.status == 400 and calls == [("VehicleCenterToFrontRatio", 70)]   # passed through unclamped, then refused
+  assert res.status == 400 and calls == []   # validated unclamped and refused before any write
   res = asyncio.run(fparams.api_param_set(Req({"name": "VehicleCenterToFrontRatio", "value": 0.52})))
   assert res.status == 200
   res = asyncio.run(fparams.api_param_set(Req({"name": "LatJerkMax", "value": 500})))

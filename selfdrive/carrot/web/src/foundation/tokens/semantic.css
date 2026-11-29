@@ -1,0 +1,212 @@
+/* Material roles, interaction states, focus and elevation. */
+:root {
+  /* Third design (user approved 2026-11-27 "이걸로 가자"): calm neutral surfaces, ink text, one carrot accent that
+     only marks what needs attention. Dark is the default; the light set below follows the phone on the pages that
+     are read rather than watched (Settings, Tools, Logs, car and branch pickers). Drive and Terminal stay dark. */
+  color-scheme: dark;
+  --md-surface: #0b0b0b;
+  --md-surface-cont: #171717;
+  --md-surface-cont-l: #131313;
+  --md-surface-cont-h: #1f1f1e;
+  --md-surface-cont-hh: #2a2a29;
+  --md-surface-bright: #5c5c59;
+
+  --md-on-surface: #f2f2f0;
+  --md-on-surface-var: #a0a09c;
+  --md-outline: #c9c9c5;
+  --md-outline-var: #686865;
+  --md-stroke-soft: #3c3c3a;
+  --md-stroke-strong: #9a9a96;
+
+  --md-primary: #ff8a3c;
+  --md-on-primary: #1f0d00;
+  --md-action-filled: #a8521e;
+  --md-on-action-filled: #fff4ec;
+  --md-primary-state-soft: color-mix(in srgb, var(--md-primary) 14%, transparent);
+  --md-primary-state: color-mix(in srgb, var(--md-primary) 18%, var(--md-surface-cont-h));
+  --md-primary-state-strong: color-mix(in srgb, var(--md-primary) 22%, var(--md-surface-cont-hh));
+
+  --md-error: #ff9d94;
+  --md-on-error: #690005;
+  --md-error-cont: #93000a;
+  --md-on-error-cont: #ffdad6;
+  --md-danger: #ff8a80;
+  --md-danger-strong: #ff6b6b;
+  --md-danger-cont: color-mix(in srgb, var(--md-danger) 16%, var(--md-surface-cont-h));
+
+  --md-success: #8fdc9b;
+  --md-success-strong: #4fd18b;
+  --md-success-cont: color-mix(in srgb, var(--md-success) 16%, var(--md-surface-cont-h));
+  --md-on-success-cont: color-mix(in srgb, var(--md-success) 78%, var(--md-on-surface));
+  --md-warning: #ffc94a;
+  --md-warning-strong: #ffb000;
+  --md-warning-cont: color-mix(in srgb, var(--md-warning) 18%, var(--md-surface-cont-h));
+  --md-on-warning-cont: color-mix(in srgb, var(--md-warning) 78%, var(--md-on-surface));
+  --md-info: #7dd3fc;
+  --md-info-strong: #38bdf8;
+  --md-info-cont: color-mix(in srgb, var(--md-info) 16%, var(--md-surface-cont-h));
+  --md-on-info-cont: color-mix(in srgb, var(--md-info) 82%, var(--md-on-surface));
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.18), 0 4px 10px rgba(0, 0, 0, 0.16);
+  --shadow-2: 0 8px 24px rgba(0, 0, 0, 0.26);
+  --shadow-3: 0 12px 28px rgba(0, 0, 0, 0.30);
+  --shadow-4: 0 18px 40px rgba(0, 0, 0, 0.34);
+  --shadow-5: 0 20px 60px rgba(0, 0, 0, 0.44);
+
+  --state-hover: 0.08;
+  --state-focus: 0.12;
+  --state-pressed: 0.12;
+  --state-dragged: 0.16;
+  --state-disabled-opacity: 0.46;
+  --state-hover-pct: 8%;
+  --state-focus-pct: 12%;
+  --state-pressed-pct: 12%;
+
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+  --focus-ring-color: color-mix(in srgb, var(--md-primary) 80%, transparent);
+}
+
+/* Shared design tokens of the 2026-11-27 design: a fill for chips and secondary buttons, hairlines, the third text
+   tone, card elevation (none in dark), the floating tab bar and sheets. */
+:root {
+  --c-fill: #242423;
+  --c-fill-press: #2e2e2d;
+  --c-line: rgba(255, 255, 255, 0.075);
+  --c-ink3: #6a6a67;
+  --c-card-shadow: none;
+  --c-bar: rgba(30, 30, 30, 0.86);
+  --c-bar-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  --c-knob-off: #8d8d89;
+  --c-scrim: rgba(0, 0, 0, 0.58);
+  --c-sheet: #1b1b1b;
+  --c-danger: #ff6a5c;
+  --c-radius-card: 20px;
+}
+
+/* Light set: on the pages that are read rather than watched. "theme" is the viewer's choice on this browser
+   (Tools > 화면 테마, kept in localStorage): light always, dark never, or, with no choice, the phone's setting. */
+html[data-theme="light"]:is([data-page="setting"], [data-page="tools"], [data-page="logs"], [data-page="car"], [data-page="branch"]) {
+  color-scheme: light;
+  --md-surface: #f4f4f2;
+  --md-surface-cont: #ffffff;
+  --md-surface-cont-l: #fafaf9;
+  --md-surface-cont-h: #ececea;
+  --md-surface-cont-hh: #e2e2df;
+  --md-surface-bright: #c9c9c5;
+
+  --md-on-surface: #151515;
+  --md-on-surface-var: #6c6c69;
+  --md-outline: #4d4d4a;
+  --md-outline-var: #a5a5a1;
+  --md-stroke-soft: #d6d6d2;
+  --md-stroke-strong: #8a8a86;
+
+  --md-primary: #e4580b;
+  --md-on-primary: #ffffff;
+  --md-action-filled: #e4580b;
+  --md-on-action-filled: #ffffff;
+
+  --md-error: #c4271b;
+  --md-on-error: #ffffff;
+  --md-error-cont: #fde3df;
+  --md-on-error-cont: #7a120a;
+  --md-danger: #d1291c;
+  --md-danger-strong: #b81f13;
+  --md-success: #1f8a3e;
+  --md-success-strong: #17803a;
+  --md-warning: #a86a12;
+  --md-warning-strong: #8f5900;
+  --md-info: #0b6fa8;
+  --md-info-strong: #075f91;
+
+  --shadow-1: 0 1px 2px rgba(21, 21, 21, 0.05), 0 4px 12px rgba(21, 21, 21, 0.05);
+  --shadow-2: 0 8px 24px rgba(21, 21, 21, 0.08);
+  --shadow-3: 0 12px 28px rgba(21, 21, 21, 0.10);
+  --shadow-4: 0 18px 40px rgba(21, 21, 21, 0.12);
+  --shadow-5: 0 20px 60px rgba(21, 21, 21, 0.16);
+
+  --c-fill: #ececea;
+  --c-fill-press: #e2e2df;
+  --c-line: rgba(21, 21, 21, 0.08);
+  --c-ink3: #a5a5a1;
+  --c-card-shadow: 0 1px 2px rgba(21, 21, 21, 0.04), 0 6px 20px rgba(21, 21, 21, 0.035);
+  --c-bar: rgba(255, 255, 255, 0.84);
+  --c-bar-shadow: 0 10px 30px rgba(21, 21, 21, 0.10);
+  --c-knob-off: #ffffff;
+  --c-scrim: rgba(20, 20, 20, 0.30);
+  --c-sheet: #ffffff;
+  --c-danger: #d1291c;
+}
+
+@media (prefers-color-scheme: light) {
+  html:not([data-theme="dark"]):is([data-page="setting"], [data-page="tools"], [data-page="logs"], [data-page="car"], [data-page="branch"]) {
+    color-scheme: light;
+    --md-surface: #f4f4f2;
+    --md-surface-cont: #ffffff;
+    --md-surface-cont-l: #fafaf9;
+    --md-surface-cont-h: #ececea;
+    --md-surface-cont-hh: #e2e2df;
+    --md-surface-bright: #c9c9c5;
+
+    --md-on-surface: #151515;
+    --md-on-surface-var: #6c6c69;
+    --md-outline: #4d4d4a;
+    --md-outline-var: #a5a5a1;
+    --md-stroke-soft: #d6d6d2;
+    --md-stroke-strong: #8a8a86;
+
+    --md-primary: #e4580b;
+    --md-on-primary: #ffffff;
+    --md-action-filled: #e4580b;
+    --md-on-action-filled: #ffffff;
+
+    --md-error: #c4271b;
+    --md-on-error: #ffffff;
+    --md-error-cont: #fde3df;
+    --md-on-error-cont: #7a120a;
+    --md-danger: #d1291c;
+    --md-danger-strong: #b81f13;
+    --md-success: #1f8a3e;
+    --md-success-strong: #17803a;
+    --md-warning: #a86a12;
+    --md-warning-strong: #8f5900;
+    --md-info: #0b6fa8;
+    --md-info-strong: #075f91;
+
+    --shadow-1: 0 1px 2px rgba(21, 21, 21, 0.05), 0 4px 12px rgba(21, 21, 21, 0.05);
+    --shadow-2: 0 8px 24px rgba(21, 21, 21, 0.08);
+    --shadow-3: 0 12px 28px rgba(21, 21, 21, 0.10);
+    --shadow-4: 0 18px 40px rgba(21, 21, 21, 0.12);
+    --shadow-5: 0 20px 60px rgba(21, 21, 21, 0.16);
+
+    --c-fill: #ececea;
+    --c-fill-press: #e2e2df;
+    --c-line: rgba(21, 21, 21, 0.08);
+    --c-ink3: #a5a5a1;
+    --c-card-shadow: 0 1px 2px rgba(21, 21, 21, 0.04), 0 6px 20px rgba(21, 21, 21, 0.035);
+    --c-bar: rgba(255, 255, 255, 0.84);
+    --c-bar-shadow: 0 10px 30px rgba(21, 21, 21, 0.10);
+    --c-knob-off: #ffffff;
+    --c-scrim: rgba(20, 20, 20, 0.30);
+    --c-sheet: #ffffff;
+    --c-danger: #d1291c;
+  }
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --md-surface: #000000;
+    --md-surface-cont: #0d0f13;
+    --md-surface-cont-h: #171a20;
+    --md-surface-cont-hh: #232831;
+    --md-surface-bright: #6b7482;
+    --md-on-surface: #ffffff;
+    --md-on-surface-var: #d3d9e2;
+    --md-outline: #e4e9f3;
+    --md-outline-var: #9aa4b6;
+    --md-stroke-soft: #959fb2;
+    --md-stroke-strong: #d2d9e8;
+    --md-primary: #ffad75;
+  }
+}

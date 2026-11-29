@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). A commit that changes only this file is not listed.",
+  "notes": []
+}

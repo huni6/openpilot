@@ -18,7 +18,6 @@ const langLabel = document.getElementById("langLabel");
 const btnSettingLang = document.getElementById("btnSettingLang");
 
 // Quick link
-const btnQuickLinkWeb = document.getElementById("btnQuickLinkWeb");
 const quickLink = document.getElementById("toolsQuickLink");
 const chipQuickLabel = document.getElementById("toolsQuickLinkTitle");
 const btnSaveQuickLink = document.getElementById("btnToolsQuickLink");
@@ -43,6 +42,7 @@ const appDialogBody = document.getElementById("appDialogBody");
 const appDialogChoices = document.getElementById("appDialogChoices");
 const appDialogInputWrap = document.getElementById("appDialogInputWrap");
 const appDialogInput = document.getElementById("appDialogInput");
+const appDialogInputError = document.getElementById("appDialogInputError");
 const appDialogCancel = document.getElementById("appDialogCancel");
 const appDialogCopy = document.getElementById("appDialogCopy");
 const appDialogConfirm = document.getElementById("appDialogConfirm");
@@ -75,19 +75,15 @@ const PAGE_ELEMENTS = {
   carrot: document.getElementById("pageCarrot"),
 };
 
-// Current car labels (used by car page logic in app_pages.js)
+// Current car label (used by car page logic in app_pages.js)
 const curCarLabelCar = document.getElementById("curCarLabelCar");
-const curCarLabelSetting = document.getElementById("curCarLabelSetting");
 
 // Setting page sub-elements
 const settingTitle = document.getElementById("settingTitle");
 const btnBackGroups = document.getElementById("btnBackGroups");
-const settingCarRow = document.getElementById("settingCarRow");
 const settingScreenHost = document.getElementById("settingScreenHost");
 const screenGroups = document.getElementById("settingScreenGroups");
 const screenItems = document.getElementById("settingScreenItems");
-const settingSubnavWrap = document.getElementById("settingSubnavWrap");
-const settingSubnav = document.getElementById("settingSubnav");
 const itemsTitle = document.getElementById("itemsTitle");
 
 // Device tab elements

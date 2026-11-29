@@ -228,8 +228,6 @@ function renderUIText() {
   setNavText("btnTools", s.tools);
   setNavText("btnLogs", s.logs);
   setNavText("btnTerminal", s.terminal);
-  setText("btnQuickLinkWeb", "CarrotMan");
-
   setText("carrotTitle", "CarrotPilot");
 
   // Car Select
@@ -242,31 +240,45 @@ function renderUIText() {
   setText("settingTitleText", s.setting);
   setText("settingTabDeviceLabel", getUIText("setting_tab_device", "Device"));
   setText("settingTabCarrotLabel", getUIText("setting_tab_carrot", "CarrotPilot"));
-  setText("settingCarEyebrow", s.car_select);
   setText("btnBackGroups", s.back);
   setText("groupsTitle", s.groups);
   setText("itemsTitle", s.items);
 
   // Tools
   setText("toolsTitle", s.tools);
-  setText("gitCommandsTitle", getUIText("git_commands", "Git Commands"));
-  setText("userSystemTitle", getUIText("user_system", "User / System"));
+  setText("toolsHeadTitle", s.tools);
+  setText("gitCommandsTitle", getUIText("tools_section_update", "Update"));
+  setText("toolsShortcutsTitle", getUIText("tools_section_shortcuts", "Shortcuts"));
+  setText("userSystemTitle", getUIText("tools_section_device", "Device"));
   setText("toolsQuickLinkTitle", getUIText("quick_link", "Link"));
-  setText("userSettingsTitle", getUIText("section_settings_backup", "Settings"));
-  setText("btnDeviceInfo", getUIText("carrot_info", "Carrot Info"));
-  setText("btnGitRemote", "change repository");
-  setText("btnGitBranch", "change branch");
-  setText("btnGitAddRemote", "add remote");
-  setText("btnGitResetRepo", "reset repo");
+  setText("userSettingsTitle", getUIText("tools_section_backup", "Settings backup"));
+  setText("toolsDangerTitle", getUIText("tools_section_danger", "Can't be undone"));
+  setText("toolsDangerNote", getUIText("tools_danger_note", "Each one asks again before it runs."));
+  setText("toolsCarSelectLabel", getUIText("car_select", "Car Select"));
+  setText("toolsLanguageLabel", getUIText("language", "Language"));
+  setText("toolsWebSettingsLabel", getUIText("web_settings", "Web Settings"));
+  setText("toolsDeviceInfoLabel", getUIText("tools_device_info", "Device info"));
+  setText("toolsNavigationLabel", getUIText("tools_nav_map", "Map search"));
+  setText("toolsThemeLabel", getUIText("tools_theme", "Theme"));
+  if (typeof syncToolsThemeTile === "function") syncToolsThemeTile();
+  setText("toolsCommandTitle", getUIText("tools_section_command", "Command"));
+  setText("btnSysCmdRun", getUIText("tools_command_run", "Run"));
+  const sysCmdInputEl = document.getElementById("sysCmdInput");
+  if (sysCmdInputEl) sysCmdInputEl.placeholder = getUIText("tools_command_placeholder", "Type a command");
+  setText("btnGitPullLabel", getUIText("tools_git_pull", "Get update"));
+  setText("btnGitSync", getUIText("tools_git_sync", "Sync"));
+  setText("btnGitLog", getUIText("tools_git_log", "Change log"));
+  setText("btnGitReset", getUIText("tools_git_reset", "Discard local changes (git reset)"));
+  setText("btnGitBranchLabel", getUIText("tools_git_branch", "Branch"));
+  setText("btnGitResetRepo", getUIText("tools_git_reset_repo", "Reset repository"));
   setText("btnDeviceLang", "Device Lang");
-  setText("btnResetCalib", "Reset Calib");
-  setText("btnSendTmuxLog", "capture tmux");
-  setText("btnSendTmuxServerLog", "send tmux");
-  setText("btnInstallRequired", "install flask");
-  setText("btnDeleteVideos", "delete all videos");
-  setText("btnDeleteLogs", "delete all logs");
-  setText("btnRebuildAll", "Rebuild All");
-  setText("btnReboot", "Reboot");
+  setText("btnResetCalib", getUIText("tools_reset_calib", "Reset calibration"));
+  setText("btnSendTmuxLog", getUIText("tools_capture_tmux", "Save tmux log"));
+  setText("btnSendTmuxServerLog", getUIText("tools_send_tmux", "Send tmux log"));
+  setText("btnDeleteVideos", getUIText("tools_delete_videos", "Delete all videos"));
+  setText("btnDeleteLogs", getUIText("tools_delete_logs", "Delete all logs"));
+  setText("btnRebuildAll", getUIText("tools_rebuild_all", "Rebuild everything"));
+  setText("btnReboot", getUIText("tools_reboot", "Reboot"));
   setText("btnBackupSettings", getUIText("backup", "Backup"));
   setText("btnRestoreSettings", getUIText("restore", "Restore"));
   setText("btnQrBackupSettings", getUIText("qr_backup", "QR Backup"));
@@ -281,16 +293,12 @@ function renderUIText() {
   setText("btnTerminalCtrlC", s.terminal_ctrl_c);
   setText("btnTerminalClear", s.terminal_clear);
   setText("btnTerminalReconnect", s.terminal_reconnect);
-  setText("btnTerminalSend", s.terminal_send);
   setText("logsDashcamTitle", s.logs_dashcam || "Dashcam");
   setText("logsScreenTitle", s.logs_screenrecord || "Screen Record");
   setText("btnStartVision", `▶ ${s.start_vision || "Start Drive Vision"}`);
+  setText("btnVisionStop", s.vision_stop || "Stop");
   if (typeof applyRecordFabState === "function") applyRecordFabState();
-  if (window.HomeDrive && typeof window.HomeDrive.renderText === "function") {
-    window.HomeDrive.renderText();
-  }
-  const terminalInput = document.getElementById("terminalInput");
-  if (terminalInput) terminalInput.placeholder = "";
+  window.DriveVisionFacade?.lifecycle?.renderText?.();
   setText("settingSearchTitle", s.setting_search);
   if (settingSearchInput) settingSearchInput.placeholder = s.setting_search_placeholder || "";
   if (settingSearchMeta && (!settingSearchInput || !settingSearchInput.value.trim())) {
@@ -310,6 +318,11 @@ function renderUIText() {
     btnSettingFabProfileAdd.setAttribute("aria-label", s.profile_add || "Add Profile");
     btnSettingFabProfileAdd.title = s.profile_add || "Add Profile";
   }
+  if (settingFabFingerprintLabel) settingFabFingerprintLabel.textContent = s.setting_fingerprint_title || "Settings fingerprint";
+  if (btnSettingFabFingerprint) {
+    btnSettingFabFingerprint.setAttribute("aria-label", s.setting_fingerprint_title || "Settings fingerprint");
+    btnSettingFabFingerprint.title = s.setting_fingerprint_title || "Settings fingerprint";
+  }
   if (settingFabResetDefaultsLabel) settingFabResetDefaultsLabel.textContent = s.setting_reset_defaults || "Reset Settings";
   if (btnSettingFabResetDefaults) {
     btnSettingFabResetDefaults.setAttribute("aria-label", s.setting_reset_defaults || "Reset Settings");
@@ -319,8 +332,10 @@ function renderUIText() {
     btnSettingSearchSubmit.setAttribute("aria-label", s.setting_search || "Search Settings");
     btnSettingSearchSubmit.title = s.setting_search || "Search Settings";
   }
-  if (typeof renderSettingSearchResults === "function" && settingSearchPanel && !settingSearchPanel.hidden) {
-    renderSettingSearchResults(settingSearchInput?.value || "");
+  // The overlay panel view is created by pages/setting.js; re-render its
+  // results so a language change re-labels the visible list.
+  if (typeof settingSearchPanelView !== "undefined" && settingSearchPanelView.isOpen()) {
+    settingSearchPanelView.render();
   }
   setText("appBranchPickerTitle", s.branch_select);
   setText("appBranchPickerClose", s.close);
@@ -328,9 +343,7 @@ function renderUIText() {
   setText("appCarPickerClose", s.cancel);
   updateLangLabel();
   syncHomeUtilityButtons();
-  if (window.DrivingHud && typeof window.DrivingHud.renderText === "function") {
-    window.DrivingHud.renderText();
-  }
+  window.DriveVisionHudContent?.renderText?.();
   renderQuickLinkUI();
 }
 
@@ -358,7 +371,6 @@ function setWebLanguage(lang, options = {}) {
   if (SETTINGS && !(typeof getCurrentSettingTab === "function" && getCurrentSettingTab() === "device")) {
     if (typeof rebuildSettingSearchEntries === "function") rebuildSettingSearchEntries();
     if (typeof renderGroups === "function") renderGroups({ animateGroups: false });
-    if (typeof renderSettingSubnav === "function") renderSettingSubnav();
     if (CURRENT_GROUP && typeof renderItems === "function") {
       const currentTop = typeof getSettingItemsScrollTop === "function"
         ? getSettingItemsScrollTop()
