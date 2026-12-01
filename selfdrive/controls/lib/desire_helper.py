@@ -13,6 +13,16 @@ from openpilot.selfdrive.controls.lib.desire_lib.constants import (
 from openpilot.selfdrive.controls.lib.desire_lib.side_state import SideState
 from openpilot.selfdrive.controls.lib.desire_lib.maneuver_classifier import classify_maneuver_type
 
+YELLOW_LANE_COLOR = 2  # Hyundai lane color: 0 none, 1 white, 2 yellow, 3 blue
+# Hyundai lane type: 0 dashed, 1 solid, 2 undecided, 3 road edge, 4/5/6 DLM inner solid/dashed/undecided,
+# 7 Botts dots, 8 barrier. A road edge or a barrier is not a lane line, so it still blocks.
+BOUNDARY_LANE_TYPES = (3, 8)
+
+
+def line_allows_lane_change(side: SideState) -> bool:
+  # A yellow (centre) line, a road edge or a barrier blocks; solid versus dashed does not matter.
+  return side.lane_line_info_raw // 10 != YELLOW_LANE_COLOR and side.lane_line_info_mod not in BOUNDARY_LANE_TYPES
+
 
 class DesireHelper:
   def __init__(self):
@@ -193,13 +203,10 @@ class DesireHelper:
     self.right.update_obstacles(v_ego, radarState.leadRight, carstate.rightBlindspot, ignore_bsd, bsd_hold_sec=2.0)
 
     # compute available (include BSD+object)
-    if self.laneLineCheck >= 1:
-      left_line_ok = self.left.lane_line_info_mod in (0, 5)
-      right_line_ok = self.right.lane_line_info_mod in (0, 5)
-    else:
-      # Hyundai lane color: 0 none, 1 white, 2 yellow, 3 blue. Only yellow blocks a lane change.
-      left_line_ok = self.left.lane_line_info_raw // 10 != 2
-      right_line_ok = self.right.lane_line_info_raw // 10 != 2
+    # The camera's solid/dashed line type no longer blocks a lane change, whatever LaneLineCheck says;
+    # only a yellow (centre) line does.
+    left_line_ok = line_allows_lane_change(self.left)
+    right_line_ok = line_allows_lane_change(self.right)
     self.left.compute_lane_change_available(lane_line_info_lt_20=left_line_ok, ignore_bsd=ignore_bsd)
     self.right.compute_lane_change_available(lane_line_info_lt_20=right_line_ok, ignore_bsd=ignore_bsd)
 
@@ -262,7 +269,8 @@ class DesireHelper:
       self.atc_type in ("fork left", "atc left")
     )
     atc_lane_change_only = atc_lane_change_requested and not driver_enabled
-    # Do not treat a blocked->available retry as permission to cross solid/unknown lines.
+    # A navigation lane change starts without the driver, so it still waits for a dashed line (or the
+    # driver's blinker or torque) instead of going across a solid line the moment a blind-spot car clears.
     # Geometry-based ATC at the last lane still works when the lane/road edge opens up.
     atc_lane_change_retry_line_blocked = (
       atc_lane_change_only and
@@ -394,7 +402,7 @@ class DesireHelper:
               # 차선변경 시작 조건:
               # - side.lane_change_available는 BSD+object 포함(요구사항)
               # - 하지만 BSD 중에도 torque override 허용해야 하므로, BSD 분기를 별도로 둠(원본 동작 유지)
-              # LaneLineCheck=2: 실선에서도 토크 override 허용
+              # LaneLineCheck=2: 막힌 선(노란선)에서도 토크 override 허용. 실선·점선은 막지 않는다.
               solid_line_blocked = (self.laneLineCheck >= 2) and (not side.lane_change_available_geom) and \
                                    (side.lane_available or side.edge_available)
               block_released = side.lane_change_available_released
