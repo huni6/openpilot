@@ -16,6 +16,7 @@ from ..services.asset_manifest import (
   AssetManifestLoader,
   inject_asset_manifest,
 )
+from ..services import code_version
 from ..services.params import get_param_values
 from ..services.static_assets import fingerprint_static_asset
 from ..services.web_capabilities import resolve_web_capabilities, web_capability_client_spec
@@ -114,7 +115,7 @@ def _load_device_languages() -> list:
     return []
 
 
-def _build_bootstrap_payload() -> dict:  # noqa: DICT_OK - serialized mixed-shape client bootstrap
+def _build_bootstrap_payload(disk_head: str = "") -> dict:  # noqa: DICT_OK - serialized mixed-shape client bootstrap
   try:
     device_values = get_param_values(
       ["LanguageSetting", "SoundLanguageSetting"],
@@ -143,11 +144,16 @@ def _build_bootstrap_payload() -> dict:  # noqa: DICT_OK - serialized mixed-shap
     "soundLanguage": sound_language,
     "deviceLanguages": _load_device_languages(),
     "intro": intro,
+    # index.html (carrotStaleServerGuard) asks for a reboot when these differ: a git pull
+    # changed the files but this server still runs the code it loaded at boot. A server
+    # older than this check sends neither key.
+    "codeHead": code_version.LOADED_HEAD,
+    "diskHead": disk_head,
   }
 
 
-def _inject_bootstrap(html: str) -> str:
-  payload = json.dumps(_build_bootstrap_payload(), ensure_ascii=False).replace("</", "<\\/")
+def _inject_bootstrap(html: str, disk_head: str = "") -> str:
+  payload = json.dumps(_build_bootstrap_payload(disk_head), ensure_ascii=False).replace("</", "<\\/")
   script = f'<script id="carrotBootstrap">window.__CARROT_BOOTSTRAP__ = {payload};</script>\n'
   marker = "<head>"
   if marker in html:
@@ -304,7 +310,8 @@ async def handle_index(request: web.Request) -> web.Response:
     response.headers["X-Carrot-Asset-Status"] = "recovering"
     return response
   html, manifest_degraded = loaded
-  html = _inject_bootstrap(html)
+  disk_head = await asyncio.to_thread(code_version.read_repo_head)
+  html = _inject_bootstrap(html, disk_head)
   response = web.Response(text=html, content_type="text/html")
   response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
   response.headers["Pragma"] = "no-cache"
