@@ -1,5 +1,15 @@
 {
   "version": 1,
   "about": "Carrot Web > Tools > Update lists these notes for the commits a device has not pulled yet (server/services/update_notes.py). One entry per change, written for drivers: commits = hash prefixes (7+ chars), ko = Korean (shown in Korean), en = English (optional). A commit that changes only this file is not listed.",
-  "notes": []
+  "notes": [
+    {
+      "commits": [
+        "0f01f840",
+        "c49c137d",
+        "3708b6c3"
+      ],
+      "ko": "캐럿링크 앱에서 당근비전 영상·HUD가 다시 나옵니다(AGNOS 19.8에서 앱의 영상 서버가 켜지자마자 꺼지던 문제). 업데이트 뒤 앱이 영상 서버를 다시 띄우면 적용됩니다. 당근웹 주행 탭이 1.5초마다 '당근비전 꺼짐/켜짐'을 오가며 새로고침하던 것도 고쳤고, 이건 재부팅 뒤 적용됩니다.",
+      "en": "Carrot Vision video and HUD show in the CarrotLink app again (on AGNOS 19.8 the app's video server quit right after starting). It applies once the app restarts that server after the update. Also fixed the Carrot Web drive tab flipping between Carrot Vision off and on every 1.5 s; that part applies after a reboot."
+    }
+  ]
 }
