@@ -88,5 +88,29 @@
       "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-e0623b24-16882f16/big_driving_tinygrad.pkl"
     },
     "jetson_spec": "e0623b24.json"
+  },
+  "mountain-dew": {
+    "name": "Mountain Dew",
+    "manifest_url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-mountain-dew-256f2178/manifest.json",
+    "egpu": {
+      "model_id": "comma-mountain-dew-6f4c0faf-256f2178",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 799942179,
+      "sha256": "256f2178366479a211933701c03518621ed3970289e6a8a43e5a2bcb15e55b5f",
+      "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-mountain-dew-256f2178/big_driving_tinygrad.pkl"
+    },
+    "jetson_spec": "mountain-dew.json"
+  },
+  "train-track": {
+    "name": "Train Track",
+    "manifest_url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-train-track-965bc2f7/manifest.json",
+    "egpu": {
+      "model_id": "comma-train-track-e46b35b0-965bc2f7",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 799941965,
+      "sha256": "965bc2f7af1b47bdbc007bca553cc79073d1c1fe41ba8b18e55c653b780b7aa8",
+      "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-train-track-965bc2f7/big_driving_tinygrad.pkl"
+    },
+    "jetson_spec": "train-track.json"
   }
 }
