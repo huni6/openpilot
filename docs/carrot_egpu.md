@@ -53,6 +53,7 @@ MD v3는 원본에서 은퇴했다. 목록에는 안 나오고, 예전에 받아
 - 연결: 콤마가 USB 호스트여야 하고 5Gbps 이상(SuperSpeed)으로 잡혀야 한다. 같은 포트로 젯슨(Jetlink, 콤마가 장치 쪽)과 동시에 쓸 수는 없다.
 - 전원: GPU에 별도 12V. 브리지가 USB로 보여도 GPU 전원·PCIe 링크가 준비됐다는 뜻은 아니다.
 - 인터넷: 모델을 처음 쓸 때만 필요(모델 약 0.8GB, 런타임 약 2MB, GPU 펌웨어 약 2MB). 모델 서버(`upload.shind0.synology.me`)와,
+  이 브랜치에서 추가한 Fairy Tale·e0623b24·Mountain Dew·Train Track은 깃허브 릴리스(`github.com`, 받을 때 넘겨지는 `release-assets.githubusercontent.com`)와,
   AGNOS 18.4처럼 OS 펌웨어가 런타임과 다를 때는 펌웨어 원본(`gitlab.com` linux-firmware)에도 접속할 수 있어야 한다.
 
 ## 쓰는 법
@@ -101,7 +102,7 @@ eGPU 연결 이력·설치 상태·실행 상태가 없으면 배지를 그리�
 - 맥: 원본 eGPU 테스트(이 브랜치에 맞게 조정)와 펌웨어 테스트, 당근웹 API 테스트. 실제 서버에서 Light speed 2 설치 전체(받기·해시·런타임·펌웨어·설치 판정).
 - AGNOS 19.8 콤마(읽기만): 펌웨어 8개 해시가 런타임 4종과 일치, comma 사용자가 root 그룹이라 `/dev/bus/usb` 쓰기 가능, libusb·LLVM 존재.
 - 못 함: eGPU를 꽂은 실기기 동작(로드·추론·전환·재연결), 이 브랜치를 19.8 기기에 올린 실제 부팅, 실제 주행.
-- Fairy Tale·e0623b24·Mountain Dew·Train Track(맥): 실제 설치 흐름(모델 받기·해시·`precompiled.json` 검증·런타임 풀기·GPU 펌웨어 받기·설치 판정)을 릴리스 파일로 끝까지 돌렸고, 고정 런타임으로 PKL을 열어 입력 형식 검사와 체크포인트 일치를 확인했다. eGPU에서의 실제 추론과 주행은 못 했다.
+- Fairy Tale·e0623b24·Mountain Dew·Train Track(맥): 공개된 깃허브 릴리스 주소에서 로그인 없이 실제 설치 흐름(모델 받기·해시·`precompiled.json` 검증·런타임 풀기·GPU 펌웨어 받기·설치 판정)을 처음부터 끝까지 돌렸다(모델마다 약 1분 반). 고정 런타임으로 PKL을 열어 입력 형식 검사와 체크포인트 일치도 확인했다. 받다가 끊긴 뒤 이어받기는 깃허브 응답(206)만 확인했고, eGPU에서의 실제 추론과 주행은 못 했다.
 
 ## 바뀐 곳
 
