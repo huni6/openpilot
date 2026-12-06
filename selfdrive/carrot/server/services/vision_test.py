@@ -128,20 +128,37 @@ def _children_status(state: dict[str, Any]) -> dict[str, dict[str, Any]]:
   return result
 
 
+def _device_state() -> dict[str, Any]:
+  # This branch has no CarrotVisionEnabled param (reading it raises UnknownKeyName),
+  # which used to blank all three values; the drive tab then saw Carrot Vision off
+  # and the car neither offroad nor onroad every 1.5 s, against /api/params_bulk.
+  # Answer the way params_bulk does (from DisableDM) and read each value on its own.
+  try:
+    params = _params()
+  except Exception:
+    return {"carrot_vision_enabled": None, "is_offroad": None, "is_onroad": None}
+
+  def read(fn):
+    try:
+      return fn()
+    except Exception:
+      return None
+
+  from .params import CARROT_VISION_ENABLED_KEY, _read_param_value
+  enabled = read(lambda: _read_param_value(params, CARROT_VISION_ENABLED_KEY, None))
+  return {
+    "carrot_vision_enabled": None if enabled is None else int(enabled),
+    "is_offroad": read(lambda: bool(params.get_bool("IsOffroad"))),
+    "is_onroad": read(lambda: bool(params.get_bool("IsOnroad"))),
+  }
+
+
 def get_status() -> dict[str, Any]:
   state = _read_state()
   runner_pid = int(state.get("runner_pid") or 0)
   status = str(state.get("status") or "stopped")
   runner_alive = _pid_alive(runner_pid, RUNNER_MODULE)
-  try:
-    params = _params()
-    device = {
-      "carrot_vision_enabled": int(params.get_int("CarrotVisionEnabled")),
-      "is_offroad": bool(params.get_bool("IsOffroad")),
-      "is_onroad": bool(params.get_bool("IsOnroad")),
-    }
-  except Exception:
-    device = {"carrot_vision_enabled": None, "is_offroad": None, "is_onroad": None}
+  device = _device_state()
   return {
     **state,
     "status": status if runner_alive or status == "error" else "stopped",
