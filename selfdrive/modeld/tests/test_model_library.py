@@ -154,7 +154,7 @@ def test_hidden_preferences_migrate_to_full_curated_list(store):
 
 
 
-@pytest.mark.parametrize('model', ['flip-flop', 'light-speed', 'light-speed-2'])
+@pytest.mark.parametrize('model', ['flip-flop', 'light-speed', 'light-speed-2', 'fairy-tale', 'e0623b24'])
 def test_fresh_boot_selection_drives_the_egpu_manifest(store, model):
   import os
   import subprocess
@@ -172,6 +172,18 @@ assert C.effective_id() == 'flip-flop'
 
 def test_catalog_directory_resolves_in_this_source_layout():
   assert C.DIRECTORY.is_dir() and (C.DIRECTORY / 'catalog.json').is_file()
-  assert set(C.available()) == {'n16', 'flip-flop', 'light-speed', 'light-speed-2'}
+  assert set(C.available()) == {'n16', 'flip-flop', 'light-speed', 'light-speed-2', 'fairy-tale', 'e0623b24'}
   for entry in C.catalog().values():
     assert entry['egpu']['filename'] == 'big_driving_tinygrad.pkl'
+
+
+def test_added_comma_models_share_the_light_speed_2_contract():
+  # Fairy Tale and e0623b24 are comma PKLs built with Light speed 2's tinygrad (ec91b74b); they reuse its runtime.
+  contract = ('frame_skip', 'input_shapes', 'output_shapes', 'output_slices')
+  base = C.model_spec('light-speed-2')
+  for key in ('fairy-tale', 'e0623b24'):
+    spec, entry = C.model_spec(key), C.catalog()[key]
+    assert {k: spec[k] for k in contract} == {k: base[k] for k in contract}
+    assert not C.noo(key)
+    assert entry['manifest_url'].rsplit('/', 1)[0] == entry['egpu']['url'].rsplit('/', 1)[0]
+    assert entry['egpu']['url'].startswith('https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-')

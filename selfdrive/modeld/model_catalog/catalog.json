@@ -64,5 +64,29 @@
     },
     "jetson_spec": "light-speed-2.json",
     "jetson_release": "light-speed-2-release.json"
+  },
+  "fairy-tale": {
+    "name": "Fairy Tale",
+    "manifest_url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-fairy-tale-e62c2ae9/manifest.json",
+    "egpu": {
+      "model_id": "comma-fairy-tale-af90646a-e62c2ae9",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 764592225,
+      "sha256": "e62c2ae933bd6d3e7a4b3c548a8b6b90ebf9aee7420bb9cbafbd2b2e1e9379bc",
+      "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-fairy-tale-e62c2ae9/big_driving_tinygrad.pkl"
+    },
+    "jetson_spec": "fairy-tale.json"
+  },
+  "e0623b24": {
+    "name": "e0623b24",
+    "manifest_url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-e0623b24-16882f16/manifest.json",
+    "egpu": {
+      "model_id": "comma-e0623b24-d739e474-16882f16",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 764592225,
+      "sha256": "16882f1695767f3727e042cdeb73a3329ea956bcee9be2e721fadff262266a3b",
+      "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-e0623b24-16882f16/big_driving_tinygrad.pkl"
+    },
+    "jetson_spec": "e0623b24.json"
   }
 }
