@@ -25,11 +25,18 @@ export STAGING_ROOT="/data/safe_staging"
 # installs them into pydeps and puts that on PYTHONPATH only for the manager. Tools
 # started outside the manager that source this file (the CarrotLink sidecar runs
 # its aiohttp server this way) need the same packages, so expose pydeps here too.
+# Always move it to the front, like launch_chffrplus.sh does, so an older copy of
+# the same package earlier on an inherited PYTHONPATH can't shadow it.
 _launch_env_dir="$( cd "$( dirname "${BASH_SOURCE[0]:-$0}" )" >/dev/null 2>&1 && pwd )"
 if [ -n "$_launch_env_dir" ] && [ -d "$_launch_env_dir/pydeps" ]; then
-  case ":${PYTHONPATH:-}:" in
-    *":$_launch_env_dir/pydeps:"*) ;;
-    *) export PYTHONPATH="$_launch_env_dir/pydeps${PYTHONPATH:+:$PYTHONPATH}" ;;
-  esac
+  _launch_env_pydeps="$_launch_env_dir/pydeps"
+  _launch_env_path=":${PYTHONPATH:-}:"
+  while [ "${_launch_env_path#*":$_launch_env_pydeps:"}" != "$_launch_env_path" ]; do
+    _launch_env_path="${_launch_env_path/":$_launch_env_pydeps:"/:}"
+  done
+  _launch_env_path="${_launch_env_path#:}"
+  _launch_env_path="${_launch_env_path%:}"
+  export PYTHONPATH="$_launch_env_pydeps${_launch_env_path:+:$_launch_env_path}"
+  unset _launch_env_pydeps _launch_env_path
 fi
 unset _launch_env_dir
