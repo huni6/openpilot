@@ -20,3 +20,16 @@ if [ -z "$AGNOS_VERSION" ]; then
 fi
 
 export STAGING_ROOT="/data/safe_staging"
+
+# AGNOS 19's system Python has no aiohttp, aiortc, av or msgpack; launch_chffrplus.sh
+# installs them into pydeps and puts that on PYTHONPATH only for the manager. Tools
+# started outside the manager that source this file (the CarrotLink sidecar runs
+# its aiohttp server this way) need the same packages, so expose pydeps here too.
+_launch_env_dir="$( cd "$( dirname "${BASH_SOURCE[0]:-$0}" )" >/dev/null 2>&1 && pwd )"
+if [ -n "$_launch_env_dir" ] && [ -d "$_launch_env_dir/pydeps" ]; then
+  case ":${PYTHONPATH:-}:" in
+    *":$_launch_env_dir/pydeps:"*) ;;
+    *) export PYTHONPATH="$_launch_env_dir/pydeps${PYTHONPATH:+:$PYTHONPATH}" ;;
+  esac
+fi
+unset _launch_env_dir

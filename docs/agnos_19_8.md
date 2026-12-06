@@ -21,6 +21,12 @@
   실행 파일에 그 경로(RPATH)를 넣는다.
 - `system/loggerd/xattr_cache.py`: `xattr` 패키지 대신 표준 `os.getxattr`(원본과 같음).
 - `restart.sh`: 이전 실행에서 남은 `AGNOS_VERSION`을 지우고 다시 시작한다.
+- `launch_env.sh`: 저장소 `pydeps`를 `PYTHONPATH`에 넣는다(2026-12-07 추가). 원래는 `launch_chffrplus.sh`만 넣어서 manager가 띄운
+  프로세스만 aiohttp 등을 볼 수 있었다. 캐럿링크 앱이 콤마에 올리는 사이드카(`/data/media/0/carrotlink_sidecar/sidecar.sh`)는
+  `launch_env.sh`만 읽고 시작하자마자 aiohttp를 불러서, 19.8에서는 `ModuleNotFoundError: No module named 'aiohttp'`로 바로 죽었다.
+  그래서 캐럿링크의 당근비전·HUD가 안 나왔다(18.4를 쓰던 cluster_jetson에서는 시스템 파이썬에 aiohttp가 있어 됐다).
+  19.8 콤마(트래버스, 읽기만)에서 그 사이드카를 임시 폴더·다른 포트로 잠깐 돌려 보니 수정 전에는 위 오류로 죽고, 수정한
+  `launch_env.sh`로는 떠서 `/health`에 응답했다. 깃 풀만 하면 되고(재부팅 불필요), 앱이 사이드카를 다시 띄울 때부터 적용된다.
 
 ## 19.8 콤마에서 직접 확인한 것 (읽기만)
 
