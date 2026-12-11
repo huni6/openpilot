@@ -65,6 +65,8 @@ def main():
   runtime = pkl.parent / ('runtime-' + manifest['runtime']['sha256'][:16])
   sys.path.insert(0, str(runtime))
   os.environ.update(DEV='USB+AMD:LLVM', GMMU='0', JIT_BATCH_SIZE='0')
+  from openpilot.selfdrive.modeld.egpu_usb_wait import host_compiler_env
+  os.environ.update(host_compiler_env(manifest))
   import numpy as np
   from openpilot.selfdrive.modeld.output_validation import validate_compiled_output
   generic = manifest['format'] == 'comma-generic-onnx'

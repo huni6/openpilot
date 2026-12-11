@@ -9,6 +9,7 @@
       "sha256": "52205044e136efb64a6a841c9b016cf35b1db81186dd0f941b62eee5ebdcde24",
       "url": "https://upload.shind0.synology.me/models/comma4-big-nav-n16-96244b1f/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "90970e01f2ba70d553294c0f9d5c6fe1678827f750705cab679a7b19b7bcb0b2",
     "jetson_spec": "n16.json",
     "jetson_release": "../jetlink/host_release.json"
   },
@@ -23,6 +24,7 @@
       "sha256": "d4c7a3fcfc95813826ca871a80bea18df833aacb2eb6f5333e25a01e65b1a422",
       "url": "https://upload.shind0.synology.me/models/comma4-big-md-v3-1365126a/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "c7c58622652231359ecea1a4253b63e157d002242bf596ede1b853f941f937ac",
     "jetson_spec": "md-v3.json",
     "jetson_release": "md-v3-release.json"
   },
@@ -36,6 +38,7 @@
       "sha256": "f0667cf6cf7827db467f7a5212620b876477cfea172257dcd97e26132344a3a4",
       "url": "https://upload.shind0.synology.me/models/comma4-big-flip-flop-f0667cf6/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "c7c58622652231359ecea1a4253b63e157d002242bf596ede1b853f941f937ac",
     "jetson_spec": "md-v3.json",
     "jetson_release": "md-v3-release.json"
   },
@@ -49,6 +52,7 @@
       "sha256": "33ba092837e85c20ead465050673d11fbac1dd17dbaebc6c9fd77e64186019a3",
       "url": "https://upload.shind0.synology.me/models/comma4-big-light-speed-f22b8b34/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "cb9bf2cfa14746485f75b1dd89d8b7ab65011c10c8fc6c4aea4d41b45a47dc51",
     "jetson_spec": "light-speed.json",
     "jetson_release": "light-speed-release.json"
   },
@@ -62,6 +66,7 @@
       "sha256": "b4dead3ee091d66ab002a6b8e716c26f4f79e3c931e4be5f48e017ba92f6e960",
       "url": "https://upload.shind0.synology.me/models/comma4-big-light-speed-2-b4dead3e/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "96c6ecc92fe5085096cddb4a0683e10d5ed5c8693184af301cd5f21753acf2dd",
     "jetson_spec": "light-speed-2.json",
     "jetson_release": "light-speed-2-release.json"
   },
@@ -75,6 +80,7 @@
       "sha256": "e62c2ae933bd6d3e7a4b3c548a8b6b90ebf9aee7420bb9cbafbd2b2e1e9379bc",
       "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-fairy-tale-e62c2ae9/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "96c6ecc92fe5085096cddb4a0683e10d5ed5c8693184af301cd5f21753acf2dd",
     "jetson_spec": "fairy-tale.json"
   },
   "e0623b24": {
@@ -87,6 +93,7 @@
       "sha256": "16882f1695767f3727e042cdeb73a3329ea956bcee9be2e721fadff262266a3b",
       "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-e0623b24-16882f16/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "96c6ecc92fe5085096cddb4a0683e10d5ed5c8693184af301cd5f21753acf2dd",
     "jetson_spec": "e0623b24.json"
   },
   "mountain-dew": {
@@ -99,6 +106,7 @@
       "sha256": "256f2178366479a211933701c03518621ed3970289e6a8a43e5a2bcb15e55b5f",
       "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-mountain-dew-256f2178/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "90970e01f2ba70d553294c0f9d5c6fe1678827f750705cab679a7b19b7bcb0b2",
     "jetson_spec": "mountain-dew.json"
   },
   "train-track": {
@@ -111,6 +119,7 @@
       "sha256": "965bc2f7af1b47bdbc007bca553cc79073d1c1fe41ba8b18e55c653b780b7aa8",
       "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-train-track-965bc2f7/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "c7c58622652231359ecea1a4253b63e157d002242bf596ede1b853f941f937ac",
     "jetson_spec": "train-track.json"
   },
   "springbock": {
@@ -123,6 +132,7 @@
       "sha256": "165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0",
       "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-springbock-165e00a3/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "f0660608e381557aa51103b8cc4c3058826caac87da707f9c830a2bd6e3cd5bf",
     "jetson_spec": "springbock.json"
   },
   "impala": {
@@ -135,6 +145,7 @@
       "sha256": "449d3c61c1c64e054f34f42a64313ee5525c3ebcbeb0452dfc89c0f4c69fbf56",
       "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-impala-449d3c61/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "f0660608e381557aa51103b8cc4c3058826caac87da707f9c830a2bd6e3cd5bf",
     "jetson_spec": "impala.json"
   },
   "warthog": {
@@ -147,6 +158,7 @@
       "sha256": "9160ccee6245e37e6b9c63cc7dcb18b6ee98a1ed205c65e5bf8a258283448389",
       "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-warthog-9160ccee/big_driving_tinygrad.pkl"
     },
+    "egpu_runtime_sha256": "f0660608e381557aa51103b8cc4c3058826caac87da707f9c830a2bd6e3cd5bf",
     "jetson_spec": "warthog.json"
   }
 }

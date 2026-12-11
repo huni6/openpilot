@@ -20,6 +20,18 @@ SPIN_MS = 1
 SLEEP_SECONDS = .0002
 
 
+def host_compiler_env(manifest):
+  """Environment the worker sets before importing tinygrad, chosen by the pinned runtime.
+
+  9ae5c0bd compiles HCQ host programs with CPU:TCC on Linux when libtcc is found, but the
+  PKLs built for it carry LLVM IR host code. Older pinned runtimes already default to LLVM
+  (or read the variable in another form), so they get nothing.
+  """
+  if manifest.get('runtime', {}).get('sha256') == TINYGRAD_9AE5C0BD_RUNTIME_SHA:
+    return {'HCQ_RUNTIME_DEV': 'CPU:LLVM'}
+  return {}
+
+
 def usb_sleep(self, timeout):
   time.sleep(SLEEP_SECONDS)
 

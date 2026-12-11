@@ -193,6 +193,22 @@ def test_added_comma_models_share_the_light_speed_2_contract():
     assert entry['egpu']['url'].startswith('https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-')
 
 
+def test_every_catalog_model_pins_a_verified_runtime():
+  from openpilot.selfdrive.modeld.egpu_usb_wait import TINYGRAD_9AE5C0BD_RUNTIME_SHA, VERIFIED_USB_RUNTIMES
+  for key, entry in C.catalog().items():
+    assert entry['egpu_runtime_sha256'] in VERIFIED_USB_RUNTIMES, key
+    assert C.pinned_egpu_runtimes(entry['egpu']['sha256']) == {entry['egpu_runtime_sha256']}, key
+  assert {C.catalog()[key]['egpu_runtime_sha256'] for key in ('springbock', 'impala', 'warthog')} == {TINYGRAD_9AE5C0BD_RUNTIME_SHA}
+
+
+def test_only_the_9ae5c0bd_runtime_pins_the_llvm_host_compiler():
+  from openpilot.selfdrive.modeld.egpu_usb_wait import TINYGRAD_9AE5C0BD_RUNTIME_SHA, VERIFIED_USB_RUNTIMES, host_compiler_env
+  assert host_compiler_env({'runtime': {'sha256': TINYGRAD_9AE5C0BD_RUNTIME_SHA}}) == {'HCQ_RUNTIME_DEV': 'CPU:LLVM'}
+  for sha in VERIFIED_USB_RUNTIMES - {TINYGRAD_9AE5C0BD_RUNTIME_SHA}:
+    assert host_compiler_env({'runtime': {'sha256': sha}}) == {}
+  assert host_compiler_env({}) == {}
+
+
 def test_tinygrad_9ae5c0bd_runtime_is_a_verified_usb_pin_with_compiled_copies():
   from openpilot.selfdrive.modeld.egpu_usb_wait import TINYGRAD_9AE5C0BD_RUNTIME_SHA, VERIFIED_USB_RUNTIMES
   from openpilot.selfdrive.modeld.generic_model_runtime import use_compiled_copies

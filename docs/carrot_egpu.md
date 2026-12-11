@@ -52,9 +52,24 @@ MD v3는 원본에서 은퇴했다. 목록에는 안 나오고, 예전에 받아
 - **코드 수정:** `9ae5c0bd`에서 두 곳이 바뀌어 맞췄다. 옛 런타임은 원래 경로를 그대로 쓴다.
   - `lower_and_compile`이 `tinygrad.engine.realize`에서 `tinygrad.codegen.compile`로 옮겨졌다(내용은 같음). `prepare_jit`가 옛 위치에 없으면 새 위치에서 가져온다.
   - 입출력 복사 캡처가 `Tensor.export`·`Tensor.compile`과 인자 6개짜리 `CapturedJit`로 바뀌었다. `compile_copy`가 `Tensor.export`가 있으면 콤마 `83fa09bf` modeld와 같은 방식으로 만든다.
+  - 리눅스에 libtcc가 있으면(`TCC_PATH` 또는 `/usr/lib/libtcc.so` 등) `9ae5c0bd`는 USB 호스트 프로그램을 `CPU:TCC`로 컴파일하려 한다. 그런데 PKL에 든 호스트 코드는 LLVM IR이라 C 컴파일러로는 안 된다. 그래서 워커가 이 런타임일 때만 `HCQ_RUNTIME_DEV=CPU:LLVM`을 정한다(`egpu_usb_wait.host_compiler_env`). 옛 런타임은 기본값이 이미 LLVM이거나(Light speed 계열) 변수 형식이 달라서(N16 `90970e01`은 `CPU`) 건드리지 않는다. 기기의 AGNOS에 libtcc가 있는지는 확인하지 못했다.
 - **런타임 해시로 정해지는 동작:** 새 런타임을 검증된 USB 런타임 목록과 복사 캡처 목록에 넣었다. `ec91b74b`(Light speed 2)와 비교해 USB 대기(`AMDDevice.sleep_timeout_ms`, `USBIface.sleep`), 신호 대기 루프, USB 링크 오류 단어(호스트 40번째 바이트)와 `failed with`·`Device hang detected` 문구, AMD 펌웨어 목록이 같다.
 - **입출력:** 새 런타임으로 PKL을 열어 보면 입력 이름·크기, 상태 되먹임, 출력 구분(18452칸)이 Light speed 2·Train Track과 같고, PKL 안의 체크포인트가 ONNX 메타데이터와 일치한다. 내비 입력은 없다.
 - **파일 위치:** 릴리스 `egpu-springbock-165e00a3`, `egpu-impala-449d3c61`, `egpu-warthog-9160ccee`. eGPU 전용(`jetson_release` 없음)이다.
+
+### 모델별 런타임 고정 (2026-12-11)
+
+`catalog.json`의 모든 모델에 `egpu_runtime_sha256`을 넣었다. 그전에는 목록이 PKL 해시만 고정하고, 어떤 런타임을 풀지는 모델 서버의 `precompiled.json`이 정했다. 그래서 릴리스의 `precompiled.json`과 런타임을 같이 잘못 바꾸면 맞는 PKL과 안 맞는 런타임이 함께 설치될 수 있었다(예: Springbock PKL을 Light speed 2 런타임으로 열면 `NativeInfo`가 없어 실패). 이제 목록에 있는 모델은 `precompiled.json`의 런타임 해시가 목록 값과 다르면 설치 검증에서 거부한다. 목록 밖 모델(직접 지정한 매니페스트)은 예전처럼 검사하지 않는다.
+
+| 런타임 | 쓰는 모델 |
+|---|---|
+| `90970e01…` (N16) | N16, Mountain Dew |
+| `c7c58622…` (Flip Flop) | MD v3(은퇴), Flip Flop, Train Track |
+| `cb9bf2cf…` | Light speed |
+| `96c6ecc9…` (`ec91b74b`) | Light speed 2, Fairy Tale, e0623b24 |
+| `f0660608…` (`9ae5c0bd`) | Springbock, Impala, Warthog |
+
+값은 2026-12-11에 각 모델의 공개 `precompiled.json`에서 읽은 것이다. 이미 설치된 파일과 맞으므로 다시 받지 않는다. 다만 검증 대상 코드가 바뀌어서, 업데이트 뒤 첫 시동 때 시작 검증은 한 번 다시 돈다.
 
 ### 넣지 않은 큰 모델
 
@@ -134,6 +149,7 @@ eGPU 연결 이력·설치 상태·실행 상태가 없으면 배지를 그리�
 - AGNOS 19.8 콤마(읽기만): 펌웨어 8개 해시가 런타임 4종과 일치, comma 사용자가 root 그룹이라 `/dev/bus/usb` 쓰기 가능, libusb·LLVM 존재.
 - 못 함: eGPU를 꽂은 실기기 동작(로드·추론·전환·재연결), 이 브랜치를 19.8 기기에 올린 실제 부팅, 실제 주행.
 - Fairy Tale·e0623b24·Mountain Dew·Train Track(맥): 공개된 깃허브 릴리스 주소에서 로그인 없이 실제 설치 흐름(모델 받기·해시·`precompiled.json` 검증·런타임 풀기·GPU 펌웨어 받기·설치 판정)을 처음부터 끝까지 돌렸다(모델마다 약 1분 반). 고정 런타임으로 PKL을 열어 입력 형식 검사와 체크포인트 일치도 확인했다. 받다가 끊긴 뒤 이어받기는 깃허브 응답(206)만 확인했고, eGPU에서의 실제 추론과 주행은 못 했다.
+- Springbock·Impala·Warthog(맥, 2026-12-11): 같은 실제 설치 흐름을 공개 릴리스 주소로 처음부터 끝까지 돌려 셋 다 설치 판정까지 통과했고 새 런타임(`f0660608…`)이 풀렸다(모델마다 약 1분 반). 새 런타임으로 PKL을 열어 입력 형식·체크포인트를 확인했고, 맥 Metal에서 이 런타임의 입출력 복사 캡처·`prepare_jit`·워프 컴파일·상태 두 버퍼를 시험했다. eGPU에서의 실제 추론과 주행은 못 했다.
 
 ## 바뀐 곳
 

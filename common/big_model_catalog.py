@@ -43,6 +43,15 @@ def catalog():
   return json.loads((DIRECTORY / 'catalog.json').read_text(encoding='utf-8'))
 
 
+def pinned_egpu_runtimes(model_sha256):
+  """Runtime archive hashes reviewed for this eGPU artifact; empty for a model outside the catalog.
+
+  The model server's precompiled.json names the runtime to install. For a catalog model that
+  choice must match the pin here, so a release cannot pair the right PKL with another runtime.
+  """
+  return frozenset(entry['egpu_runtime_sha256'] for entry in catalog().values() if entry['egpu']['sha256'] == model_sha256)
+
+
 def available():
   """Curator-owned choices; retired metadata stays for safe cache cleanup."""
   models = {key: entry for key, entry in catalog().items() if entry.get('retired') is not True}

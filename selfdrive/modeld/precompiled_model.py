@@ -14,6 +14,7 @@ import time
 from urllib.parse import urljoin, urlparse
 from urllib.request import Request, urlopen
 
+from openpilot.common import big_model_catalog
 from openpilot.selfdrive.modeld.big_model import active_manifest, model_cache_dir, model_path
 from openpilot.selfdrive.modeld.precompiled_artifact import SERIALIZATIONS
 from openpilot.selfdrive.modeld.egpu_usb_wait import VERIFIED_USB_RUNTIMES
@@ -53,6 +54,9 @@ def validate_catalog(value: dict, model_sha: str, catalog_url: str) -> dict:
       raise ValueError('artifact must use the model server HTTPS origin')
   if generic and value['pickle']['sha256'] != model_sha:
     raise ValueError('generic artifact must match the selected model hash')
+  pins = big_model_catalog.pinned_egpu_runtimes(model_sha)
+  if pins and value['runtime']['sha256'] not in pins:
+    raise ValueError('precompiled runtime does not match the reviewed catalog pin')
   return value
 
 

@@ -339,3 +339,26 @@ def test_serialized_mapping_timeout_does_not_blacklist_a_startup_model(tmp_path,
 ])
 def test_mapping_timeout_match_does_not_hide_integrity_or_unrecognized_errors(error):
   assert not pm.gpu_mapping_timeout(error, 'load')
+
+
+def test_catalog_model_must_use_its_reviewed_runtime():
+  from openpilot.common import big_model_catalog as C
+  from openpilot.selfdrive.modeld.egpu_usb_wait import LIGHT_SPEED_2_RUNTIME_SHA, TINYGRAD_9AE5C0BD_RUNTIME_SHA
+  value, _ = catalog()
+  springbock = C.catalog()['springbock']['egpu']['sha256']
+  value.update(format='comma-generic-onnx', model_sha256=springbock)
+  del value['onnx_sha256']
+  value['pickle'] |= {'sha256': springbock}
+  value['runtime'] |= {'sha256': TINYGRAD_9AE5C0BD_RUNTIME_SHA}
+  pm.validate_catalog(copy.deepcopy(value), springbock, 'https://nas.example/precompiled.json')
+  # The right PKL with another verified runtime (and that runtime's own size and hash) is still refused.
+  value['runtime'] |= {'sha256': LIGHT_SPEED_2_RUNTIME_SHA}
+  with pytest.raises(ValueError, match='reviewed catalog pin'):
+    pm.validate_catalog(value, springbock, 'https://nas.example/precompiled.json')
+
+
+def test_model_outside_the_catalog_has_no_runtime_pin():
+  from openpilot.common import big_model_catalog as C
+  value, _ = catalog()
+  assert C.pinned_egpu_runtimes('a' * 64) == frozenset()
+  assert pm.validate_catalog(value, 'a' * 64, 'https://nas.example/precompiled.json') is value
