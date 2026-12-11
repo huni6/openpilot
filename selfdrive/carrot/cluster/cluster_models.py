@@ -244,6 +244,10 @@ class ClusterUiState:
     debug_plot: DebugPlotSnapshot | None = None
     navi_debug: NaviDebugInfo | None = None
     phone_media: PhoneMediaInfo | None = None
+    # the speed camera carrotMan slows for (carrot SDI type, distance, posted limit), for layout 3's sign
+    safety_sign_type: int | None = None
+    safety_sign_distance_m: int | None = None
+    safety_sign_limit_kph: int | None = None
     debug_ui_visible: bool = False
     center_clock_text: str | None = None
     planned_speed_kph: float | None = None

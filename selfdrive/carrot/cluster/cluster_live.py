@@ -21,6 +21,7 @@ from cluster_models import (
     NaviTrafficLightInfo,
     PhoneMediaInfo,
 )
+from cluster_layout3 import safety_sign_ahead
 from cluster_route_replay import RouteLogParser, finite_float, frame_to_state, safe_get, safe_optional_float
 from cluster_utils import clamp
 
@@ -219,6 +220,7 @@ class OpenpilotLiveSource:
             self._profile_add("source.live.frame_to_state", profile_stage)
 
             state = self._with_phone_media(state)
+            state = self._with_safety_sign(state)
             self.last_state = self._with_debug_state(state)
             self.frames += 1
             return self.last_state
@@ -984,6 +986,30 @@ class OpenpilotLiveSource:
         except Exception:
             return default
         return value if value >= 0 else default
+
+    def _with_safety_sign(self, state: ClusterUiState) -> ClusterUiState:
+        """The speed camera carrotMan slows for, for layout 3's sign (display only)."""
+        carrot_man = self._service_data("carrotMan") if self._service_alive("carrotMan") else None
+        kind, distance_m, limit_kph = safety_sign_ahead(carrot_man, self._speed_safety_factor())
+        if kind is None and state.safety_sign_type is None:
+            return state
+        return replace(state, safety_sign_type=kind, safety_sign_distance_m=distance_m, safety_sign_limit_kph=limit_kph)
+
+    def _speed_safety_factor(self) -> float:
+        """AutoNaviSpeedSafetyFactor (percent) as a factor, re-read every 5 s."""
+        now = time.monotonic()
+        cached = getattr(self, "_speed_safety_factor_cache", None)
+        if cached is not None and now - cached[0] < 5.0:
+            return cached[1]
+        factor = 1.0
+        params = getattr(self, "params", None)
+        if params is not None:
+            try:
+                factor = int(params.get_int("AutoNaviSpeedSafetyFactor")) * 0.01 or 1.0
+            except Exception:
+                factor = 1.0
+        self._speed_safety_factor_cache = (now, factor)
+        return factor
 
     def _service_data(self, service: str) -> Any | None:
         try:

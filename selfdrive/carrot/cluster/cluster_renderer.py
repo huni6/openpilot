@@ -18,6 +18,7 @@ import pyray as rl
 
 from cluster_config import (
     CLUSTER_DISPLAY_MODE_DEFAULT,
+    cluster_display_custom_layout,
     cluster_display_shows_events,
     normalize_cluster_display_mode,
     AMBER,
@@ -82,6 +83,7 @@ from cluster_scene import (
     VehicleBox,
     build_cluster_scene,
 )
+from cluster_layout3_draw import Layout3DrawMixin
 from cluster_system_monitor import SystemStats, SystemStatsSampler
 from cluster_utils import blink_visible, clamp
 
@@ -679,7 +681,7 @@ def label_rect_inside_bounds(
     return x >= left and y >= top and x + width <= right and y + height <= bottom
 
 
-class ClusterUiRenderer:
+class ClusterUiRenderer(Layout3DrawMixin):
     def __init__(
         self,
         width: int = DESIGN_WIDTH,
@@ -784,8 +786,8 @@ class ClusterUiRenderer:
         self._theme = current_cluster_theme(self.theme_mode)
 
     def set_display_mode(self, display_mode: int) -> None:
-        """ClusterHudDisplayMode: 1 the ambient screen as it was, 2-6 also the comma's current alert (0, off, never
-        reaches the renderer: the HUD stops and the panel goes dark)."""
+        """ClusterHudDisplayMode: 1 the ambient screen as it was, 2 and 4-6 also the comma's current alert, 3 the custom
+        cluster screen without it (0, off, never reaches the renderer: the HUD stops and the panel goes dark)."""
         self.display_mode = normalize_cluster_display_mode(display_mode)
 
     def set_screen_mode(self, screen_mode: int) -> None:
@@ -967,6 +969,7 @@ class ClusterUiRenderer:
             rl.unload_texture(self._ambient_reference_texture)
             self._ambient_reference_texture = None
             self._ambient_reference_texture_path = ""
+        self._close_layout3_resources()
         if self._owns_font and self._font is not None:
             rl.unload_font(self._font)
         self._font = None
@@ -1022,6 +1025,17 @@ class ClusterUiRenderer:
             CLUSTER_SCREEN_MODE_DEBUG_GRAPH_RIGHT,
             CLUSTER_SCREEN_MODE_NAVI_DEBUG,
         ):
+            if cluster_display_custom_layout(self.display_mode):
+                # Mode 3: the custom cluster screen clears and draws the whole panel itself (no comma event).
+                try:
+                    self._draw_layout3(state)
+                    self._profile_add("render.layout3", profile_stage)
+                    return
+                except Exception as exc:
+                    if not self._ambient_render_error_logged:
+                        self._append_ambient_diag("layout 3 render recovered with the ambient screen", exc)
+                        self._ambient_render_error_logged = True
+                    profile_stage = self._profile_start()
             self._clear_ambient_dashboard()
             self._profile_add("render.ambient_clear", profile_stage)
             profile_stage = self._profile_start()

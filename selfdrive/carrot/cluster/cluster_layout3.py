@@ -1,0 +1,486 @@
+"""HUD layout 3 (ClusterHudDisplayMode 3): the "1920x462 Openpilot Custom Cluster v13.2" design, pure logic.
+
+Ported from leehyuk1108/carrotpilot WIP-FR (2026-12-11) without its alert banner: this screen shows no comma event in
+the middle (modes 2 and 4-6 keep the ambient screen's event line).
+
+Left: the speed, the set speed, a 0-200 speed bar (set-speed headroom, set-speed marker, speed-camera notch) and four
+follow-distance pills. Next to it, while a speed camera is ahead, its sign: the posted limit in a red ring, the
+distance to it under it and what it is under that. The speed turns red above the limit. (This branch's carrotMan
+has no display-only sign fields, so the sign comes from the camera carrot slows for, xSpd*; the other kinds' drawings
+are kept for when it does.)
+A 12-hour clock at the top, the phone's music (cover, title, artist) on the right. Openpilot engaged lights a green
+wash along the bottom, a blind spot an orange "horizon" wash on its side, and the turn signal (or a lane change) an "ambient" curtain along the top
+half on its side, white. Signalling into an occupied blind spot turns both red and pulses them every 1.3 s.
+
+The design is 1920x462; the panel is 1920x480. The washes run the full panel height and the curtain hugs the top edge,
+the content keeps the design's own positions shifted down by CONTENT_Y so its 231 px centre line sits at the panel's.
+Fonts are Asta Sans (asked for on this branch instead of WIP-FR's Wanted Sans), cut to the weights WIP-FR used:
+Regular where the design asks for 200-400, Medium, SemiBold and Bold.
+Everything here is free of raylib so it can be tested on a Mac; cluster_layout3_draw.py does the drawing.
+"""
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass
+
+try:
+  from cluster_config import kst_clock_text_12h
+  from cluster_models import ClusterUiState
+except ModuleNotFoundError:
+  from openpilot.selfdrive.carrot.cluster.cluster_config import kst_clock_text_12h
+  from openpilot.selfdrive.carrot.cluster.cluster_models import ClusterUiState
+
+Color = tuple[int, int, int, int]
+
+DESIGN_W = 1920.0
+PANEL_H = 480.0
+DESIGN_H = 462.0
+CONTENT_Y = (PANEL_H - DESIGN_H) * 0.5
+
+BG: Color = (6, 9, 15, 255)
+WHITE: Color = (255, 255, 255, 255)
+ACCENT: Color = WHITE                      # theme "white"
+LANE_CHANGE: Color = WHITE                 # the turn-signal curtain: white (asked for, not the theme colour)
+TEXT_MUTED: Color = (255, 255, 255, 166)   # rgba(255,255,255,0.65)
+OVERSPEED: Color = (255, 92, 108, 255)     # #FF5C6C
+DANGER: Color = (239, 68, 68, 255)         # #EF4444
+SIGN_RING: Color = (225, 29, 72, 255)      # #E11D48
+SIGN_TEXT: Color = (17, 24, 39, 255)       # #111827
+TRACK: Color = (255, 255, 255, 36)         # rgba(255,255,255,0.14)
+TICK_TEXT: Color = (255, 255, 255, 115)    # rgba(255,255,255,0.45)
+CRUISE_OFF: Color = (255, 255, 255, 56)    # rgba(255,255,255,0.22)
+COVER_LINE: Color = (255, 255, 255, 36)
+
+# left driving group (design px): left 90, top 96, width 360
+LEFT_X, LEFT_W = 90.0, 360.0
+LEFT_CX = LEFT_X + LEFT_W * 0.5
+SPEED_CY = 96.0 + 70.0                     # row 1: 140 px
+CRUISE_CY = 96.0 + 140.0 + 10.0 + 27.0     # row 2: 54 px after a 10 px gap
+BAR_Y = 96.0 + 140.0 + 10.0 + 54.0 + 18.0  # row 3: 6 px bar after an 18 px gap
+BAR_H = 6.0
+TICK_Y = BAR_Y + BAR_H + 6.0               # tick labels: 16 px row, 6 px below the bar
+PILL_Y = TICK_Y + 16.0 + 14.0              # row 4: 13 px pills after a 14 px gap
+PILL_H, PILL_GAP = 13.0, 10.0
+GAUGE_MAX = 200.0
+
+# speed-camera module: left 486, width 152, the same two rows
+CAM_CX = 486.0 + 76.0
+SIGN_R, SIGN_RING_W = 61.0, 11.0
+INFO_RING: Color = (37, 99, 235, 255)      # #2563EB, a facility or traffic-information sign
+CAUTION_FILL: Color = (255, 196, 0, 255)   # the warning triangle's yellow
+SIGN_INK: Color = (10, 10, 12, 255)        # pictograms
+SIGNAL_LAMPS: tuple[Color, Color, Color] = ((239, 48, 84, 255), (250, 204, 21, 255), (34, 197, 94, 255))
+TRI_HALF_W, TRI_TOP, TRI_BOTTOM = 76.0, -72.0, 60.0   # the warning triangle around the sign's centre
+CAPTION_CY = 96.0 + 140.0 + 10.0 + 54.0 + 21.0         # under the distance, on the speed bar's row
+CAPTION_SIZE = 22.0
+
+CLOCK_CY = 26.0 + 21.0
+
+# music: right 90, width 360, centred on the stage's middle
+MUSIC_CX = DESIGN_W - 90.0 - 180.0
+MUSIC_W = 360.0
+COVER = 214.0
+TITLE_SIZE, ARTIST_SIZE = 40.0, 28.0
+MUSIC_H = COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15
+COVER_Y = DESIGN_H * 0.5 - MUSIC_H * 0.5
+TITLE_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 * 0.5
+ARTIST_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15 * 0.5
+
+BSD_W = 320.0
+ENGAGE_H = 76.0
+CURTAIN_H = 80.0
+PULSE_S = 1.3
+BSD_FADE_S = 0.24
+ENGAGE_FADE_S = 0.32
+SIGN_FADE_S = 0.2
+MAX_DT_S = 0.25          # one frame's step: real time at the HUD's 5-30 FPS, bounded across a stall
+SIGNAL_HOLD_S = 0.7      # bridges the gaps of a flashing turn-signal input
+MARQUEE_GAP = 64.0
+MARQUEE_SPEED = 56.0     # px/s
+MARQUEE_MIN_S = 6.5
+MARQUEE_HOLD = 0.14      # fraction of the loop the text rests at its start
+
+
+def round_half_up(value: float) -> int:
+  return int(math.floor(value + 0.5))
+
+
+def display_speed(state: ClusterUiState, is_metric: bool = True) -> int:
+  kph = state.display_speed_kph if state.display_speed_kph is not None else state.speed_kph
+  kph = max(0.0, float(kph or 0.0))
+  return round_half_up(kph if is_metric else kph / 1.609344)
+
+
+def to_display(kph: float | int | None, is_metric: bool = True) -> int | None:
+  if kph is None or kph <= 0:
+    return None
+  return round_half_up(kph if is_metric else kph / 1.609344)
+
+
+def engaged(state: ClusterUiState) -> bool:
+  """Openpilot in control: longitudinal (cruise engaged) or lateral (LFA)."""
+  return state.cruise_display_state == "engaged" or bool(state.lfa_active)
+
+
+def cruise_on(state: ClusterUiState) -> bool:
+  return state.cruise_display_state == "engaged" and bool(state.cruise_kph and state.cruise_kph > 0)
+
+
+@dataclass(frozen=True, slots=True)
+class SafetySign:
+  """What the sign module draws. style: "limit" (red ring around the limit), "enforce" (red ring, a pictogram or a
+  camera over a label), "info" (the same, blue) or "caution" (a yellow triangle, a pictogram or "!" over a label).
+  icon: "camera", "signal" (a horizontal traffic light), "signal_v" (a vertical one), "bump", "!" or ""."""
+  kind: int
+  style: str
+  distance_m: int
+  limit: int | None = None
+  label: str = ""
+  icon: str = ""
+  caption: str = ""
+
+
+# Carrot/TMAP SDI codes (carrot_serv's sdi map) -> (caption under the limit sign). The cameras and section enforcement.
+LIMIT_SIGNS: dict[int, str] = {
+  0: "신호·과속", 1: "과속단속", 2: "구간단속 시작", 3: "구간단속 끝", 4: "구간단속 중", 7: "이동식 단속",
+  8: "박스형 단속", 75: "후면 단속", 76: "후면 신호·과속",
+}
+_ACCIDENT = ("caution", "사고다발", "!", "")
+# the other kinds, as the Navdy HUD drew them: (style, label, icon, caption). Kinds not here have no sign.
+SIGNS: dict[int, tuple[str, str, str, str]] = {
+  5: ("enforce", "꼬리물기", "camera", ""),
+  6: ("enforce", "", "signal", "신호단속"),
+  9: ("enforce", "BUS", "camera", "버스전용차로"),
+  10: ("enforce", "가변차로", "camera", ""),
+  11: ("enforce", "갓길", "camera", "갓길단속"),
+  12: ("enforce", "끼어들기", "camera", ""),
+  13: ("info", "교통수집", "camera", ""),
+  14: ("info", "", "camera", "방범 CCTV"),
+  15: ("enforce", "과적", "camera", "과적단속"),
+  16: ("enforce", "적재불량", "camera", ""),
+  17: ("enforce", "P", "", "주차단속"),
+  18: ("caution", "일방통행", "!", ""),
+  19: ("caution", "철길", "!", "철길건널목"),
+  20: ("caution", "어린이", "!", "어린이보호구역"),
+  22: ("caution", "", "bump", "과속방지턱"),
+  23: ("info", "LPG", "", "LPG 충전소"),
+  24: ("info", "터널", "", ""),
+  25: ("info", "휴게소", "", ""),
+  26: ("info", "톨게이트", "", ""),
+  27: ("caution", "안개", "!", "안개주의"),
+  28: ("caution", "유해물질", "!", ""),
+  29: _ACCIDENT,
+  30: ("caution", "급커브", "!", ""),
+  31: ("caution", "급커브", "!", ""),
+  32: ("caution", "급경사", "!", ""),
+  33: ("caution", "야생동물", "!", ""),
+  34: ("caution", "시야불량", "!", ""),
+  35: ("caution", "시야불량", "!", ""),
+  36: ("caution", "시야불량", "!", ""),
+  37: ("caution", "", "signal_v", "신호위반다발"),
+  38: ("caution", "과속다발", "!", ""),
+  39: ("caution", "교통혼잡", "!", ""),
+  40: ("caution", "차로선택", "!", "방향별 차로"),
+  41: ("caution", "무단횡단", "!", ""),
+  **dict.fromkeys((42, 43, 44, 45, 46, 47, 59, 60, 61, 84), _ACCIDENT),
+  48: ("caution", "낙석", "!", "낙석주의"),
+  49: ("caution", "결빙", "!", "결빙주의"),
+  57: ("info", "LPG", "", "휴게소 LPG"),
+  63: ("info", "졸음쉼터", "", ""),
+  64: ("enforce", "노후경유", "camera", "노후경유차 단속"),
+  65: ("enforce", "터널차로", "camera", "터널 차로변경"),
+  66: ("caution", "교통약자", "!", "보호구역"),
+  68: ("caution", "교통약자", "!", "보호구역"),
+  70: ("caution", "교통약자", "!", "보호구역"),
+  77: ("caution", "홍수주의", "!", ""),
+  78: ("caution", "댐방류", "!", "댐 방류 주의"),
+  79: ("caution", "보행자", "!", "보행자 주의"),
+  81: ("caution", "홍수", "!", "홍수 심각"),
+  82: ("caution", "산사태", "!", "산사태 위험"),
+  83: ("caution", "침수주의", "!", ""),
+}
+
+
+def safety_sign(state: ClusterUiState, is_metric: bool = True) -> SafetySign | None:
+  """The sign ahead (carrotMan's sdiType/sdiDist/sdiSpeedLimit) drawn for its kind; None without one, for a kind
+  with no sign (an IC, a bridge, a school zone's end), or for a camera kind without its limit. The design shows no
+  sign for a plain road limit."""
+  kind, distance = state.safety_sign_type, state.safety_sign_distance_m
+  if kind is None or kind < 0 or distance is None or distance <= 0:
+    return None
+  distance = int(distance)
+  if kind in LIMIT_SIGNS:
+    limit = to_display(state.safety_sign_limit_kph, is_metric)
+    if limit is None:
+      return SafetySign(kind, "enforce", distance, icon="camera", caption=LIMIT_SIGNS[kind])
+    return SafetySign(kind, "limit", distance, limit, caption=LIMIT_SIGNS[kind])
+  spec = SIGNS.get(kind)
+  if spec is None:
+    return None
+  style, label, icon, caption = spec
+  return SafetySign(kind, style, distance, label=label, icon=icon, caption=caption)
+
+
+def overspeed(state: ClusterUiState, is_metric: bool = True) -> bool:
+  sign = safety_sign(state, is_metric)
+  return sign is not None and sign.limit is not None and display_speed(state, is_metric) > sign.limit
+
+
+def triangle_points(cx: float, cy: float, inset: float = 0.0) -> tuple[tuple[float, float], ...]:
+  """The warning triangle (apex up) around (cx, cy), shrunk by inset towards its incentre on every side."""
+  top, bottom, half = cy + TRI_TOP, cy + TRI_BOTTOM, TRI_HALF_W
+  pts = ((cx, top), (cx + half, bottom), (cx - half, bottom))
+  side = math.hypot(half, bottom - top)
+  r_in = (2.0 * half * (bottom - top) * 0.5) / ((2.0 * half + 2.0 * side) * 0.5)   # area / semiperimeter
+  ix = cx
+  iy = bottom - r_in
+  k = max(0.0, (r_in - inset) / r_in)
+  return tuple((ix + (x - ix) * k, iy + (y - iy) * k) for x, y in pts)
+
+
+def triangle_width_at(cx: float, cy: float, y: float, inset: float) -> float:
+  """The inner triangle's width at height y (0 above its apex)."""
+  (ax, ay), (bx, by), _ = triangle_points(cx, cy, inset)
+  if y <= ay:
+    return 0.0
+  return 2.0 * (bx - ax) * min(1.0, (y - ay) / (by - ay))
+
+
+def distance_text(distance_m: int, is_metric: bool = True) -> tuple[str, str]:
+  """445 -> ("445", "m"); 1234 -> ("1.2", "km"); imperial: feet below 0.1 mi."""
+  if is_metric:
+    if distance_m >= 1000:
+      return f"{distance_m / 1000.0:.1f}", "km"
+    return str(int(round(distance_m))), "m"
+  miles = distance_m / 1609.344
+  if miles >= 0.1:
+    return f"{miles:.1f}", "mi"
+  return str(int(round(distance_m * 3.28084))), "ft"
+
+
+def limit_font_size(text: str) -> float:
+  return 50.0 if len(text) >= 3 else 58.0
+
+
+def gauge_fraction(value: float | int | None) -> float:
+  if value is None:
+    return 0.0
+  return min(1.0, max(0.0, float(value) / GAUGE_MAX))
+
+
+def gap_pills(state: ClusterUiState) -> tuple[bool, bool, bool, bool]:
+  gap = int(state.cruise_gap or 0) if cruise_on(state) else 0
+  return tuple(level <= gap for level in (1, 2, 3, 4))  # type: ignore[return-value]
+
+
+def pill_rects() -> list[tuple[float, float, float, float]]:
+  width = (LEFT_W - 3 * PILL_GAP) / 4
+  return [(LEFT_X + i * (width + PILL_GAP), PILL_Y, width, PILL_H) for i in range(4)]
+
+
+def clock_text(epoch_s: float | None = None) -> str:
+  """12-hour, no AM/PM, Korea time: the cluster's own clock (now, or at epoch_s)."""
+  return kst_clock_text_12h(now=epoch_s)
+
+
+def music(state: ClusterUiState) -> tuple[str, str] | None:
+  media = state.phone_media
+  if media is None:
+    return None
+  title, artist = (media.title or "").strip(), (media.artist or "").strip()
+  if not title and not artist:
+    return None
+  return title, artist
+
+
+def marquee(text_w: float, box_w: float, t: float) -> float | None:
+  """Scroll offset (px, <= 0) of a line wider than its box, or None when it fits and stays centred.
+
+  The design's CSS loop: rest at the start for 14% of the loop, then slide one text width plus a 64 px gap to the
+  left at 56 px/s (at least 6.5 s a loop); a second copy follows so the loop has no jump."""
+  if text_w <= box_w + 2.0:
+    return None
+  shift = text_w + MARQUEE_GAP
+  duration = max(MARQUEE_MIN_S, shift / MARQUEE_SPEED)
+  p = (t % duration) / duration
+  if p <= MARQUEE_HOLD:
+    return 0.0
+  return -shift * (p - MARQUEE_HOLD) / (1.0 - MARQUEE_HOLD)
+
+
+def pulse_alpha(t: float) -> float:
+  """The collision pulse, 0.22 .. 1.0 every 1.3 s."""
+  return 0.22 + 0.78 * (0.5 + 0.5 * math.sin(t / PULSE_S * 2.0 * math.pi))
+
+
+def ambient_span(phase: float) -> tuple[float, float]:
+  """(length px from the centre, alpha) of the ambient curtain at a loop phase 0..1: grows to 960 px with an
+  ease-out, holds, then fades as a whole."""
+  if phase < 0.58:
+    t = phase / 0.58
+    return 960.0 * (1.0 - (1.0 - t) ** 2.1), 1.0
+  if phase < 0.72:
+    return 960.0, 1.0
+  return 960.0, 1.0 - (phase - 0.72) / 0.28
+
+
+def signal_side(state: ClusterUiState) -> str | None:
+  """The side the driver is moving to: a lane change in progress, otherwise a single turn signal (hazards: none)."""
+  if state.lane_change in ("left", "right"):
+    return state.lane_change
+  if state.left_signal and not state.right_signal:
+    return "left"
+  if state.right_signal and not state.left_signal:
+    return "right"
+  return None
+
+
+@dataclass(frozen=True, slots=True)
+class Layout3View:
+  t: float                         # monotonic seconds, for the marquee and the pulse
+  lane_side: str | None            # where the curtain runs
+  lane_phase: float
+  collision: bool                  # signalling into an occupied blind spot
+  pulse: float
+  bsd_left: float                  # wash opacities 0..1
+  bsd_right: float
+  engage: float
+  sign: SafetySign | None          # the sign to draw: the current one, or the last one while it fades out
+  sign_alpha: float
+
+
+class Layout3Animator:
+  """Frame-to-frame state: the curtain loop, the held signal side and the CSS-style fades."""
+
+  def __init__(self) -> None:
+    self._last: float | None = None
+    self._side: str | None = None
+    self._side_seen = -1e9
+    self._phase = 0.0
+    self._bsd = [0.0, 0.0]
+    self._engage = 0.0
+    self._sign: SafetySign | None = None
+    self._sign_alpha = 0.0
+
+  @staticmethod
+  def _fade(value: float, target: float, dt: float, seconds: float) -> float:
+    step = dt / seconds if seconds > 0 else 1.0
+    return min(target, value + step) if target > value else max(target, value - step)
+
+  def update(self, state: ClusterUiState, now: float, is_metric: bool = True) -> Layout3View:
+    dt = 0.0 if self._last is None else min(MAX_DT_S, max(0.0, now - self._last))
+    self._last = now
+
+    side = signal_side(state)
+    if side is not None:
+      if side != self._side:
+        self._phase = 0.0
+      self._side = side
+      self._side_seen = now
+    elif self._side is not None and now - self._side_seen > SIGNAL_HOLD_S:
+      self._side = None
+      self._phase = 0.0
+    if self._side is not None:
+      self._phase = (self._phase + dt * 0.82) % 1.0
+
+    left_col = self._side == "left" and bool(state.left_blindspot)
+    right_col = self._side == "right" and bool(state.right_blindspot)
+    pulse = pulse_alpha(now)
+    for i, (active, col) in enumerate(((state.left_blindspot, left_col), (state.right_blindspot, right_col))):
+      self._bsd[i] = pulse if col else self._fade(self._bsd[i], 1.0 if active else 0.0, dt, BSD_FADE_S)
+    self._engage = self._fade(self._engage, 1.0 if engaged(state) else 0.0, dt, ENGAGE_FADE_S)
+    sign = safety_sign(state, is_metric)
+    if sign is not None:
+      self._sign = sign
+    self._sign_alpha = self._fade(self._sign_alpha, 1.0 if sign is not None else 0.0, dt, SIGN_FADE_S)
+    if self._sign_alpha <= 0.0:
+      self._sign = None
+    return Layout3View(now, self._side, self._phase, left_col or right_col, pulse,
+                       self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha)
+
+
+def over_bg(color: Color, alpha: float) -> Color:
+  """color at alpha (times its own alpha) over BG, opaque. The sign module fades this way so its stacked layers (a
+  ring under a face, a triangle's rounded corners) never show through each other; only BG is ever behind it."""
+  a = max(0.0, min(1.0, alpha)) * color[3] / 255.0
+  return (round(BG[0] + (color[0] - BG[0]) * a), round(BG[1] + (color[1] - BG[1]) * a),
+          round(BG[2] + (color[2] - BG[2]) * a), 255)
+
+
+def with_alpha(color: Color, alpha: float) -> Color:
+  return color[0], color[1], color[2], max(0, min(255, int(round(color[3] * alpha))))
+
+
+def rgba(r: int, g: int, b: int, a: float) -> Color:
+  return r, g, b, max(0, min(255, int(round(a * 255))))
+
+
+# Gradient stops (fraction, colour) of the washes, as the design's CSS backgrounds.
+BSD_HORIZON_RADIAL = ((0.0, rgba(255, 152, 0, 0.62)), (0.48, rgba(255, 110, 0, 0.24)), (1.0, rgba(255, 110, 0, 0.0)))
+BSD_HORIZON_LINEAR = ((0.0, rgba(255, 138, 0, 0.36)), (0.86, rgba(255, 138, 0, 0.0)))
+BSD_HORIZON_RADII = (280.0, 220.0)
+COLLISION_LINEAR = ((0.0, rgba(239, 68, 68, 0.92)), (0.36, rgba(239, 68, 68, 0.46)), (0.72, rgba(239, 68, 68, 0.12)),
+                    (1.0, rgba(239, 68, 68, 0.0)))
+COLLISION_RADIAL = ((0.0, rgba(239, 68, 68, 0.74)), (1.0, rgba(239, 68, 68, 0.0)))
+COLLISION_RADII = (300.0, 360.0)
+ENGAGE_RADIAL = ((0.0, rgba(116, 255, 108, 0.24)), (0.48, rgba(124, 255, 107, 0.10)), (1.0, rgba(116, 255, 108, 0.0)))
+ENGAGE_RADII = (DESIGN_W * 0.9, 72.0)
+ENGAGE_LINEAR = ((0.0, rgba(116, 255, 108, 0.16)), (0.52, rgba(124, 255, 107, 0.04)), (1.0, rgba(124, 255, 107, 0.0)))
+ENGAGE_LINE = ((0.04, rgba(116, 255, 108, 0.0)), (0.30, rgba(116, 255, 108, 0.85)), (0.50, rgba(124, 255, 107, 0.95)),
+               (0.70, rgba(116, 255, 108, 0.85)), (0.96, rgba(116, 255, 108, 0.0)))
+
+
+def curtain_stops(color: Color, alpha: float):
+  """The ambient curtain's top-down gradient and its 4 px luminous top edge."""
+  r, g, b, _ = color
+  body = ((0.0, rgba(r, g, b, 0.58 * alpha)), (0.26, rgba(r, g, b, 0.28 * alpha)), (0.62, rgba(r, g, b, 0.08 * alpha)),
+          (1.0, rgba(r, g, b, 0.0)))
+  edge = ((0.0, rgba(r, g, b, 0.92 * alpha)), (1.0, rgba(r, g, b, 0.25 * alpha)))
+  return body, edge
+
+
+def collision_bar_stops(pulse: float):
+  body = ((0.0, rgba(239, 68, 68, 0.82 * pulse)), (0.28, rgba(239, 68, 68, 0.34 * pulse)), (1.0, rgba(239, 68, 68, 0.0)))
+  return body, rgba(239, 68, 68, pulse)
+
+
+def stop_color(stops, f: float) -> Color:
+  """Colour at fraction f along gradient stops (clamped at both ends)."""
+  if f <= stops[0][0]:
+    return stops[0][1]
+  for (f0, c0), (f1, c1) in zip(stops, stops[1:], strict=False):
+    if f <= f1:
+      t = 0.0 if f1 <= f0 else (f - f0) / (f1 - f0)
+      return tuple(int(round(c0[i] + (c1[i] - c0[i]) * t)) for i in range(4))  # type: ignore[return-value]
+  return stops[-1][1]
+
+
+def fixed_codepoints() -> frozenset[int]:
+  return frozenset(ord(c) for c in "0123456789:.-mkft ")
+
+
+SPEED_BUMP_SDI_TYPE = 22
+
+
+def _int_attr(obj, name: str, default: int = 0) -> int:
+  try:
+    return int(getattr(obj, name))
+  except Exception:
+    return default
+
+
+def safety_sign_ahead(carrot_man, safety_factor: float = 1.0) -> tuple[int | None, int | None, int | None]:
+  """(carrot SDI type, distance m, posted limit km/h) of the speed camera carrotMan is slowing for, else Nones.
+
+  carrotMan's xSpdLimit is the target, the posted limit times AutoNaviSpeedSafetyFactor; this gives the sign's value
+  back. Speed bumps (type 22) are a set speed, not a limit. Section enforcement in progress (type 4) gives the distance
+  left."""
+  if carrot_man is None:
+    return None, None, None
+  limit = _int_attr(carrot_man, "xSpdLimit")
+  distance = _int_attr(carrot_man, "xSpdDist")
+  kind = _int_attr(carrot_man, "xSpdType", -1)
+  if limit <= 0 or distance <= 0 or kind < 0 or kind == SPEED_BUMP_SDI_TYPE:
+    return None, None, None
+  factor = safety_factor if 0.5 <= safety_factor <= 1.5 else 1.0
+  return kind, distance, int(round(limit / factor))
