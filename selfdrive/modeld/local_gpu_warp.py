@@ -204,6 +204,7 @@ class LocalWarpRuntime(GenericModelRuntime):
     dispatched, cpu_dispatched = time.monotonic(), time.thread_time()
     progress('output_read')
     result = self.copy_outputs().numpy().reshape(-1)
+    self.advance_state()
     finished, cpu_finished = time.monotonic(), time.thread_time()
     self.last_timings = {
       'local_prepare_ms': (prepared - started) * 1000,

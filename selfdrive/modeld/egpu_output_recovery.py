@@ -29,8 +29,9 @@ class OutputRecovery:
         raise RepeatedInvalidModelOutput(f'two consecutive invalid eGPU outputs: {exc}') from exc
       if self.last_good is None or not 0 <= self.clock() - self.last_good <= MAX_HOLD_SECONDS:
         raise
-      # The graph writes recurrent inputs in place. A dropped publication alone
-      # would leave corrupted history in the next inference.
+      # run() already swapped this frame's (invalid) next state in as the
+      # state the next inference reads. Dropping the publication alone would
+      # leave that corrupted history, so put the last good state back.
       self.runtime.restore_recovery_state()
       if not 0 <= self.clock() - self.last_good <= MAX_HOLD_SECONDS:
         raise

@@ -115,12 +115,15 @@ class GenericModelRuntime:
     self.packed, self.views, self.frames_offset = host_input_layout(self.specs, self.frame_size, self.state_pairs)
     self.queues = {name: Tensor(np.zeros(shape, dtype=dtype), device=device).realize()
                    for name, (shape, dtype, device) in self.specs.items() if name in self.state_pairs}
+    # Recurrent state is double-buffered, as upstream does since #39534: every
+    # next_state output gets its own buffer and run() swaps it with the state
+    # input after the call. The artifacts were captured with separate output
+    # buffers (compile_onnx allocates them apart from the inputs) and the jit
+    # takes whatever output buffers each call passes. Writing next_state over
+    # the state the graph is still reading loses queue rows; on a comma four
+    # that dropped lane change desire pulses.
     self.outputs = {name: Tensor(np.zeros(shape, dtype=dtype), device=device).realize()
-                    for name, (shape, dtype, device) in jits['output_specs'].items() if name not in self.state_pairs.values()}
-    # Match upstream: next_state outputs alias the existing state input buffers.
-    for name, next_name in self.state_pairs.items():
-      state = self.queues[name]
-      self.outputs[next_name] = input_view(state._buffer(), state.shape, state.dtype)
+                    for name, (shape, dtype, device) in jits['output_specs'].items()}
     # Rebuild this runtime's host dispatch after the USB lowering backport.
     # Old immutable caches stay on disk; other runtime pairs keep their paths.
     warp_tag = '-usb-wrap-v1' if compiled_copies else ''
@@ -166,14 +169,15 @@ class GenericModelRuntime:
 
   def init_recovery_state(self):
     from tinygrad import Tensor, TinyJit, Device
-    # Separate allocations, preserving the compiled graph's required aliases.
+    # Separate allocations from both buffers of each state pair.
     self.recovery_state = {
       name: Tensor(np.zeros(shape, dtype=dtype), device=device).realize()
       for name, (shape, dtype, device) in self.specs.items() if name in self.state_pairs
     }
     # Capture the copies once. Buffer.copy_from dispatches each copy through
     # Python on every frame; on USB AMD this adds substantial host overhead.
-    # Explicit tensor inputs retain current storage and the output aliases.
+    # The states are explicit jit inputs, so each call copies from whichever
+    # buffer of the pair is current after advance_state().
     backups = tuple(self.recovery_state.values())
 
     @TinyJit
@@ -196,10 +200,17 @@ class GenericModelRuntime:
     self.last_timings.update(state_checkpoint_ms=(time.monotonic() - started) * 1000,
                              state_checkpoint_cpu_ms=(time.thread_time() - cpu_started) * 1000)
 
+  def advance_state(self):
+    # The state this call produced is what the next call reads; the buffer it
+    # read becomes the next call's output. Python references only: the device
+    # queue keeps the order, so in-flight work still sees the right buffers.
+    for name, next_name in self.state_pairs.items():
+      self.queues[name], self.outputs[next_name] = self.outputs[next_name], self.queues[name]
+
   def reset_state(self):
     from tinygrad import Device, Tensor
-    # Same initial zero state and buffer identities as construction; captured
-    # recurrent outputs must continue to alias their original inputs.
+    # Zero the state the next call reads. The other buffer of each pair is the
+    # next output, which the model overwrites entirely.
     for name in self.state_pairs:
       tensor = self.queues[name]
       zeros = Tensor(np.zeros(tensor.shape, dtype=self.specs[name][1]), device='NPY')
@@ -230,6 +241,7 @@ class GenericModelRuntime:
     dispatched, cpu_dispatched = time.monotonic(), time.thread_time()
     progress('output_read')
     result = self.copy_outputs().numpy().reshape(-1)
+    self.advance_state()
     finished, cpu_finished = time.monotonic(), time.thread_time()
     # Call boundaries only: GPU work may finish in a later call. Do not insert
     # synchronizations that change pipelining or label these as kernel timings.
