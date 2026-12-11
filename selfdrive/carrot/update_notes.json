@@ -4,6 +4,13 @@
   "notes": [
     {
       "commits": [
+        "3709aaa1"
+      ],
+      "ko": "외부 HUD(TURZX 9.2) 화면이 주행 중 뚝뚝 끊기거나 깨지던 문제를 고쳤습니다. 화면 한 장을 여러 조각으로 나눠 보내던 것을 한 덩어리로 보내도록 바꿔, 패널이 밀리지 않고 매 장을 바로 그립니다. 설정은 바꿀 필요 없습니다.",
+      "en": "Fixed the external HUD (TURZX 9.2) stuttering and breaking up while driving. Each frame now goes to the panel as one piece instead of several, so the panel keeps up and draws every frame. No setting to change."
+    },
+    {
+      "commits": [
         "16f1bd8f"
       ],
       "ko": "외부 HUD 표시 모드 3이 새 계기판 화면이 됐습니다. 당근웹 설정 › 화면 › 외부 HUD › '외부 HUD 표시 모드'를 3으로 고르면 됩니다. 왼쪽에 큰 속도·설정 속도·속도 막대·차간 4칸, 앞에 단속 카메라가 있으면 제한속도 표지와 남은 거리, 위 가운데 시계, 오른쪽에 폰 음악(앨범 표지·제목·가수)이 나옵니다. 인게이지하면 아래가 초록, 사각지대에 차가 있으면 그쪽이 주황, 깜빡이를 켜면 그쪽 위에 흰 빛이 흐릅니다. 이 화면은 가운데에 콤마 경고 문구를 띄우지 않습니다(경고 문구는 모드 2에서 나옵니다). 글꼴은 Asta Sans입니다. 표지는 당근이 감속하는 단속 카메라만 나옵니다.",
