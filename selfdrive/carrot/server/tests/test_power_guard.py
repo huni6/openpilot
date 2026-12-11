@@ -143,8 +143,8 @@ class _Poller:
 
 @pytest.mark.parametrize("onroad,enabled,status", [(True, False, 200), (True, True, 409), (False, None, 200)])
 def test_real_broker_and_submaster_with_the_server_subscription(monkeypatch, onroad, enabled, status):
-  from cereal import messaging
   from openpilot.selfdrive.carrot.server.live_runtime import broker as broker_module
+  messaging = broker_module.messaging  # the module the broker builds its SubMaster from
   socks = {}
 
   def sub_sock(endpoint, poller=None, addr="127.0.0.1", conflate=False, timeout=None):
