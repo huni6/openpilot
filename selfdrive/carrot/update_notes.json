@@ -4,6 +4,40 @@
   "notes": [
     {
       "commits": [
+        "16f1bd8f"
+      ],
+      "ko": "외부 HUD 표시 모드 3이 새 계기판 화면이 됐습니다. 당근웹 설정 › 화면 › 외부 HUD › '외부 HUD 표시 모드'를 3으로 고르면 됩니다. 왼쪽에 큰 속도·설정 속도·속도 막대·차간 4칸, 앞에 단속 카메라가 있으면 제한속도 표지와 남은 거리, 위 가운데 시계, 오른쪽에 폰 음악(앨범 표지·제목·가수)이 나옵니다. 인게이지하면 아래가 초록, 사각지대에 차가 있으면 그쪽이 주황, 깜빡이를 켜면 그쪽 위에 흰 빛이 흐릅니다. 이 화면은 가운데에 콤마 경고 문구를 띄우지 않습니다(경고 문구는 모드 2에서 나옵니다). 글꼴은 Asta Sans입니다. 표지는 당근이 감속하는 단속 카메라만 나옵니다.",
+      "en": "External HUD display mode 3 is now a new cluster screen: pick 3 in Carrot Web Settings > Display > External HUD > External HUD Display Mode. Big speed, set speed, a speed bar and four gap pills on the left; the speed camera ahead with its limit and distance; a clock at the top; the phone's music (cover, title, artist) on the right. Engaged lights the bottom green, a car in the blind spot lights that side orange, and a turn signal runs a white light along the top on its side. This screen shows no comma alert in the middle (mode 2 does). The font is Asta Sans. Only the speed cameras Carrot slows for get a sign."
+    },
+    {
+      "commits": [
+        "2b300e2d",
+        "abd5eecf"
+      ],
+      "ko": "eGPU 빅모델에 Springbock, Impala, Warthog 세 개를 추가했습니다. 당근웹에서 모델을 고르면 받아서 설치합니다. 세 모델은 새 tinygrad 런타임을 함께 받으며, 모델마다 맞는 런타임 파일만 쓰도록 확인을 더했습니다. 실제 eGPU 주행은 아직 확인하지 못했습니다.",
+      "en": "Added three eGPU big models: Springbock, Impala and Warthog. Pick one in Carrot Web and it downloads and installs. They bring a new tinygrad runtime, and each model now only runs on the runtime files meant for it. Not yet checked driving on a real eGPU."
+    },
+    {
+      "commits": [
+        "3ae761a7"
+      ],
+      "ko": "eGPU 빅모델이 이전 상태 값을 아직 읽는 중에 다음 값으로 덮어쓰던 문제를 고쳤습니다(오픈파일럿 원본에서도 같은 문제로 차선 변경이 취소되는 일이 있었습니다). 이제 두 칸을 번갈아 씁니다.",
+      "en": "eGPU big models no longer overwrite their previous state while still reading it (upstream openpilot saw lane changes abort from the same bug). The state now alternates between two buffers."
+    },
+    {
+      "commits": [
+        "a006e9dc",
+        "97c6fc1a",
+        "7601e196",
+        "db534c00",
+        "7a69a8bb",
+        "ad6a7678"
+      ],
+      "ko": "당근웹 도구 탭 제목 오른쪽 위에 전원 버튼이 생겼습니다. 누르면 '재부팅'과 '전원 끄기' 중에서 고를 수 있습니다. 안전을 위해 오픈파일럿이 인게이지 중이면 거절하고, 주행 상태를 바로 확인하지 못할 때(예: 운전자 카메라 미리보기를 켜 둔 직후)도 거절합니다. 그때는 잠시 뒤 다시 눌러 주세요. 캘리브레이션 다시 하기도 같은 확인을 거칩니다.",
+      "en": "Carrot Web's Tools tab has a power button at the top right of its title. It offers Reboot and Power off. For safety it refuses while openpilot is engaged, and also when the drive state cannot be confirmed right away (for example just after opening the driver camera preview); try again shortly. Recalibrate goes through the same check."
+    },
+    {
+      "commits": [
         "0f01f840",
         "c49c137d",
         "3708b6c3"
