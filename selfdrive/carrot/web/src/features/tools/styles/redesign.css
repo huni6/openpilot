@@ -63,6 +63,8 @@
   padding: 0;
   border: 0;
   border-radius: 50%;
+  /* Hangul glyphs sit low in the title's line box; centred on it the button reads high. */
+  transform: translateY(5px);
   background: var(--tl-fill);
   color: var(--tl-ink);
   cursor: pointer;
