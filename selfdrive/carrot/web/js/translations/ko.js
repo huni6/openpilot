@@ -909,6 +909,7 @@ window.CarrotTranslations.register("ko", {
     tools_power_reboot_sent: "기기를 재부팅해요.",
     tools_power_off_sent: "기기 전원을 꺼요.",
     tools_power_engaged: "주행 중(인게이지)에는 할 수 없어요. 먼저 해제하세요.",
+    tools_power_state_unknown: "주행 상태를 확인하지 못했어요. 잠시 뒤 다시 해 보세요.",
     device_group_meta_Device: "번호·재부팅·언어",
     device_group_meta_Network: "Wi‑Fi·테더링·IP",
     device_group_meta_Toggles: "켜고 끄는 기본 기능",

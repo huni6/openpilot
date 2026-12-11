@@ -911,6 +911,7 @@ window.CarrotTranslations.register("en", {
     tools_power_reboot_sent: "Rebooting the device.",
     tools_power_off_sent: "Turning the device off.",
     tools_power_engaged: "Disengage openpilot first.",
+    tools_power_state_unknown: "Could not confirm openpilot is disengaged. Try again in a moment.",
     device_group_meta_Device: "IDs, reboot, language",
     device_group_meta_Network: "Wi-Fi, tethering, IP",
     device_group_meta_Toggles: "Core on/off switches",

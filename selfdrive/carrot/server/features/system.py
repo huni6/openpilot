@@ -1,5 +1,6 @@
 import asyncio
 import os
+import time
 from typing import Any
 
 from aiohttp import web
@@ -119,10 +120,67 @@ def is_drive_engaged(request: web.Request) -> bool:
   return False
 
 
-def _reject_if_engaged(request: web.Request) -> web.Response | None:
-  if not is_drive_engaged(request):
+# Reboot, power off and recalibrate stop openpilot at once (manager exits its
+# loop as soon as DoReboot/DoShutdown is set). The cached live snapshot is only
+# refreshed while a page polls /api/live_runtime, so it can be empty or minutes
+# old. These actions therefore read the drive state again and refuse when it is
+# engaged or cannot be confirmed fresh.
+_ENGAGE_STATE_MAX_AGE_NS = 1_000_000_000
+
+
+def _fresh_engagement(sm: Any, now_ns: int) -> str:
+  """'engaged', 'disengaged' or 'unknown' from the SubMaster's latest messages."""
+  try:
+    for name in ("selfdriveState", "controlsState"):
+      if sm.seen[name] and bool(getattr(sm.data[name], "enabled", False)):
+        return "engaged"
+    if not sm.seen["selfdriveState"]:
+      return "unknown"
+    age_ns = now_ns - int(sm.logMonoTime["selfdriveState"])
+    return "disengaged" if 0 <= age_ns <= _ENGAGE_STATE_MAX_AGE_NS else "unknown"
+  except Exception:
+    return "unknown"
+
+
+def _read_is_onroad() -> bool:
+  if not HAS_PARAMS:
+    return True
+  try:
+    return bool(Params().get_bool("IsOnroad"))
+  except Exception:
+    return True
+
+
+async def _current_engagement(request: web.Request) -> str:
+  # selfdrived only runs onroad, so offroad cannot be engaged.
+  if not await asyncio.to_thread(_read_is_onroad):
+    return "disengaged"
+  broker: RealtimeBroker | None = request.app.get("realtime_broker")
+  if broker is None:
+    return "unknown"
+
+  def poll_and_read() -> str:
+    broker.poll(0)
+    return _fresh_engagement(broker.sm, time.monotonic_ns())
+
+  lock = request.app.get("realtime_broker_poll_lock")
+  try:
+    if lock is not None:
+      async with lock:
+        return await asyncio.to_thread(poll_and_read)
+    return await asyncio.to_thread(poll_and_read)
+  except Exception:
+    return "unknown"
+
+
+async def _reject_if_engaged(request: web.Request) -> web.Response | None:
+  state = await _current_engagement(request)
+  if state == "disengaged":
     return None
-  return web.json_response({"ok": False, "error": "Disengage first"}, status=409)
+  if state == "engaged":
+    return web.json_response({"ok": False, "error": "Disengage first", "error_code": "engaged"}, status=409)
+  return web.json_response({"ok": False, "error": "Drive state unavailable", "error_code": "drive_state_unknown"},
+                           status=409)
 
 
 async def api_heartbeat_status(request: web.Request) -> web.Response:
@@ -184,7 +242,7 @@ async def api_live_runtime(request: web.Request) -> web.Response:
 
 
 async def api_reboot(request: web.Request) -> web.Response:
-  blocked = _reject_if_engaged(request)
+  blocked = await _reject_if_engaged(request)
   if blocked is not None:
     return blocked
   try:
@@ -272,7 +330,7 @@ async def api_regulatory(request: web.Request) -> web.Response:
 
 
 async def api_poweroff(request: web.Request) -> web.Response:
-  blocked = _reject_if_engaged(request)
+  blocked = await _reject_if_engaged(request)
   if blocked is not None:
     return blocked
   if not HAS_PARAMS:
@@ -285,7 +343,7 @@ async def api_poweroff(request: web.Request) -> web.Response:
 
 
 async def api_recalibrate(request: web.Request) -> web.Response:
-  blocked = _reject_if_engaged(request)
+  blocked = await _reject_if_engaged(request)
   if blocked is not None:
     return blocked
   if not HAS_PARAMS:

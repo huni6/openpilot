@@ -869,6 +869,7 @@ window.CarrotTranslations.register("zh", {
     tools_power_reboot_sent: "设备正在重启。",
     tools_power_off_sent: "设备正在关机。",
     tools_power_engaged: "请先解除 openpilot 接管。",
+    tools_power_state_unknown: "无法确认 openpilot 已解除，请稍后再试。",
     device_group_meta_Device: "编号·重启·语言",
     device_group_meta_Network: "Wi‑Fi·热点·IP",
     device_group_meta_Toggles: "基本开关",

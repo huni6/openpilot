@@ -71,6 +71,16 @@ test("while engaged the server's 409 becomes a disengage-first message", async (
   assert.equal(calls.toasts[0][1].tone, "error");
 });
 
+test("an unconfirmed drive state is reported apart from engaged", async () => {
+  const unknown = Object.assign(new Error("Drive state unavailable"), { status: 409, errorCode: "drive_state_unknown" });
+  const { calls, button, deps } = harness("reboot", async () => { throw unknown; });
+  assert.equal(await runPowerMenu(deps), null);
+  assert.equal(button.disabled, false);
+  assert.match(calls.toasts[0][0], /^tools_power_state_unknown\|/);
+  const engaged = Object.assign(new Error("Disengage first"), { status: 409, errorCode: "engaged" });
+  assert.match(powerErrorMessage(engaged, text), /^tools_power_engaged\|/);
+});
+
 test("other failures show the server's error", () => {
   assert.equal(powerErrorMessage(Object.assign(new Error("params unavailable"), { status: 500 }), text), "params unavailable");
   assert.match(powerErrorMessage({}, text), /^failed\|/);
@@ -90,7 +100,7 @@ test("the button sits in the Tools title row and is bound and labelled", () => {
   assert.match(runtime, /bindOnce\("btnToolsPower"/);
   for (const lang of ["ko", "en", "zh"]) {
     const strings = readFileSync(new URL(`../js/translations/${lang}.js`, import.meta.url), "utf8");
-    for (const key of ["tools_power", "tools_power_prompt", "tools_power_reboot_sent", "tools_power_off_sent", "tools_power_engaged"]) {
+    for (const key of ["tools_power", "tools_power_prompt", "tools_power_reboot_sent", "tools_power_off_sent", "tools_power_engaged", "tools_power_state_unknown"]) {
       assert.match(strings, new RegExp(`\\b${key}:`), `${lang} ${key}`);
     }
   }

@@ -31,6 +31,9 @@ export function powerMenuDialog(text) {
 }
 
 export function powerErrorMessage(error, text) {
+  if (error?.status === 409 && error?.errorCode === "drive_state_unknown") {
+    return text("tools_power_state_unknown", "Cannot confirm openpilot is disengaged. Try again in a moment.");
+  }
   if (error?.status === 409) return text("tools_power_engaged", "Disengage openpilot first.");
   return error?.message || text("failed", "Failed");
 }
