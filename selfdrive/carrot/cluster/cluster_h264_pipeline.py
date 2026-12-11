@@ -19,7 +19,13 @@ DEFAULT_H264_LIBRARY = OPENPILOT_ROOT / "system" / "loggerd" / "libcluster_h264_
 DEFAULT_H264_DEVICE = "/dev/v4l/by-path/platform-aa00000.qcom_vidc-video-index1"
 DEFAULT_H264_FFMPEG = "ffmpeg"
 DEFAULT_H264_FFMPEG_ENCODER = "libx264"
-DEFAULT_H264_SLICE_MAX_BYTES = 4096
+# One slice per frame. The TURZX 9.2 panel reports its decode queue in byte 8 of every chunk reply. With the
+# encoder's byte-capped slices (4096) the queue stayed at 1 only for a layout whose detail spreads evenly over the
+# frame. Layouts that cut into a few slices of very unequal size (the ambient screen, the custom cluster) made the
+# panel show about every second frame. Its queue grew by 90-230 frames in 35-65 s (20 s behind) until it flushed:
+# the stutter and break-up seen while driving. 2048 and 1024 grew faster. With one slice the queue stayed at 1 in
+# every layout (12/11 replay of a real drive on the panel, carried over from WIP-FR 7b9421cf).
+DEFAULT_H264_SLICE_MAX_BYTES = 0
 DEFAULT_H264_ENCODER_ALIGN = 16
 DEFAULT_H264_RATE_CONTROL = "vbr-cfr"
 

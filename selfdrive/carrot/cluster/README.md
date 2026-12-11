@@ -41,9 +41,10 @@ are fed to V4L2 as 464x1920 and cropped back to 462x1920 in SPS metadata.
 The default backend is the native Qualcomm hardware path. It patches hardware
 SPS Baseline constraint flags to match the libx264 constrained-Baseline stream
 that the TURZX panel accepts, and patches hardware SPS frame-crop metadata for
-non-macroblock geometry such as 462x1920. It also asks the V4L2 encoder for
-multi-slice output capped by `--usb-h264-slice-max-bytes` so the resulting NAL
-sizes are closer to the ffmpeg/libx264 stream accepted by TURZX. The default
+non-macroblock geometry such as 462x1920. `--usb-h264-slice-max-bytes N` can ask the V4L2
+encoder for multi-slice output capped at N bytes, but the default is one slice
+per frame (0): with byte-capped slices the TURZX panel falls behind on the
+ambient screen and the custom cluster (see below). The default
 H264 bitrate is `auto`, which keeps roughly the same bits per frame as FPS
 changes and resolves to `7M` at 30 FPS. The native default is all-I
 (`--usb-h264-gop 1`) because TURZX panel corruption measurements improved as
@@ -55,9 +56,15 @@ softer compression detail, and a follow-up GOP 1 / 7M run also stayed clean, so
 GOP 1 is the measured stability default for now.
 An explicit `8M` route replay was worse and pushed H264 USB
 chunk writes into large latency spikes, so the auto cap is limited to `7M`. The
-larger `--usb-h264-slice-max-bytes 8192` A/B also looked worse than the default
-4096-byte slice cap, and `2048` caused smaller but more frequent smearing, so
-keep the default slice setting for normal tests. The
+slice cap was once 4096 bytes (8192 looked worse, 2048 smeared more often, judged
+by eye). On 12/11 the panel's own decode queue (byte 8 of every H264 chunk reply)
+was read during a replay of a real drive on the WIP-FR branch. With 4096-byte
+slices it stayed at 1 only for a layout whose detail spreads evenly. Layouts that
+split into a few slices of very unequal size made the panel show about every
+second frame, and the queue grew by 90-230 frames in 35-65 s (about 20 s behind)
+until it flushed. While driving this looked like stutter and break-up. 2048 and
+1024 grew faster. With one slice the queue stayed at 1 in every layout, so one
+slice is the default. The
 hardware V4L2 rate-control default remains `--usb-h264-rate-control vbr-cfr`;
 `cbr-cfr` made frequent small blocks and `--usb-h264-realtime-priority` landed
 between VBR-CFR and CBR-CFR, so keep both off for normal tests. The
@@ -105,7 +112,7 @@ stride while its H264 SPS reports a 464-pixel coded width. In portrait H264
 mode, the renderer reads back the aligned encoder size directly so the Python
 sender can avoid a per-frame RGBA padding copy while SPS crop metadata keeps
 the panel display at the requested 462-pixel width.
-`--usb-h264-slice-max-bytes 0` disables the hardware multi-slice request.
+`--usb-h264-slice-max-bytes 0` (the default) disables the hardware multi-slice request.
 Native hardware output is sent as encoder access units, matching the
 known-good ffmpeg/libx264 command boundary. The TURZX H264 command `last` flag
 is left off to match the working software path.
