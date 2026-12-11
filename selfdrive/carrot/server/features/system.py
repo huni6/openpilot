@@ -123,38 +123,34 @@ def is_drive_engaged(request: web.Request) -> bool:
 # Reboot, power off and recalibrate stop openpilot at once (manager exits its
 # loop as soon as DoReboot/DoShutdown is set). The cached live snapshot is only
 # refreshed while a page polls /api/live_runtime, so it can be empty or minutes
-# old. These actions therefore read the drive state again and refuse when it is
-# engaged or cannot be confirmed fresh.
-_ENGAGE_STATE_MAX_AGE_NS = 1_000_000_000
+# old. These actions poll again and need positive, fresh evidence of being
+# disengaged: a selfdriveState that is not enabled, or a deviceState that is not
+# started (selfdrived only runs while started; manager follows the same flag).
+# Anything else, including a missing or unreadable message, is refused.
+ENGAGEMENT_SERVICES = ("selfdriveState", "deviceState")
+_SELFDRIVE_MAX_AGE_NS = 1_000_000_000
+_DEVICE_STATE_MAX_AGE_NS = 2_000_000_000  # hardwared publishes at 2 Hz
 
 
 def _fresh_engagement(sm: Any, now_ns: int) -> str:
   """'engaged', 'disengaged' or 'unknown' from the SubMaster's latest messages."""
-  try:
-    for name in ("selfdriveState", "controlsState"):
-      if sm.seen[name] and bool(getattr(sm.data[name], "enabled", False)):
-        return "engaged"
-    if not sm.seen["selfdriveState"]:
-      return "unknown"
-    age_ns = now_ns - int(sm.logMonoTime["selfdriveState"])
-    return "disengaged" if 0 <= age_ns <= _ENGAGE_STATE_MAX_AGE_NS else "unknown"
-  except Exception:
-    return "unknown"
+  def fresh(name: str, max_age_ns: int) -> bool:
+    if not sm.seen.get(name):
+      return False
+    age_ns = now_ns - int(sm.logMonoTime[name])
+    return 0 <= age_ns <= max_age_ns
 
-
-def _read_is_onroad() -> bool:
-  if not HAS_PARAMS:
-    return True
   try:
-    return bool(Params().get_bool("IsOnroad"))
+    if fresh("selfdriveState", _SELFDRIVE_MAX_AGE_NS):
+      return "engaged" if bool(sm.data["selfdriveState"].enabled) else "disengaged"
+    if fresh("deviceState", _DEVICE_STATE_MAX_AGE_NS) and not bool(sm.data["deviceState"].started):
+      return "disengaged"
   except Exception:
-    return True
+    pass
+  return "unknown"
 
 
 async def _current_engagement(request: web.Request) -> str:
-  # selfdrived only runs onroad, so offroad cannot be engaged.
-  if not await asyncio.to_thread(_read_is_onroad):
-    return "disengaged"
   broker: RealtimeBroker | None = request.app.get("realtime_broker")
   if broker is None:
     return "unknown"

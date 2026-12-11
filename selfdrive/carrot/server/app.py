@@ -86,6 +86,15 @@ async def _warm_settings_cache() -> None:
     pass
 
 
+# selfdriveState and deviceState stay subscribed: reboot/power off/recalibrate
+# read them to confirm openpilot is disengaged (features/system.py).
+REALTIME_BROKER_OPTIONAL = ("carrotMan", "navInstructionCarrot", "navRoute")
+REALTIME_BROKER_EXCLUDED = (
+  "carState", "controlsState", "longitudinalPlan",
+  "liveCalibration", "modelV2", "roadCameraState",
+)
+
+
 async def on_startup(app: web.Application) -> None:
   app["http"] = ClientSession()
   app["params"] = Params() if HAS_PARAMS and Params is not None else None
@@ -95,11 +104,8 @@ async def on_startup(app: web.Application) -> None:
   try:
     broker = RealtimeBroker(
       repo_flavor="c3",
-      include_optional=("carrotMan", "navInstructionCarrot", "navRoute"),
-      exclude_services=(
-        "carState", "controlsState", "longitudinalPlan",
-        "liveCalibration", "modelV2", "roadCameraState", "deviceState",
-      ),
+      include_optional=REALTIME_BROKER_OPTIONAL,
+      exclude_services=REALTIME_BROKER_EXCLUDED,
     )
     app["realtime_broker"] = broker
     app["realtime_broker_error"] = None
