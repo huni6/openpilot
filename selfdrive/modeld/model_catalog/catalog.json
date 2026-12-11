@@ -112,5 +112,41 @@
       "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-train-track-965bc2f7/big_driving_tinygrad.pkl"
     },
     "jetson_spec": "train-track.json"
+  },
+  "springbock": {
+    "name": "Springbock",
+    "manifest_url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-springbock-165e00a3/manifest.json",
+    "egpu": {
+      "model_id": "comma-springbock-83fa09bf-165e00a3",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 764648487,
+      "sha256": "165e00a350b6361bf8fb06c296fb8e5f1f5b65464b48836bb88080f32d2b1ed0",
+      "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-springbock-165e00a3/big_driving_tinygrad.pkl"
+    },
+    "jetson_spec": "springbock.json"
+  },
+  "impala": {
+    "name": "Impala",
+    "manifest_url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-impala-449d3c61/manifest.json",
+    "egpu": {
+      "model_id": "comma-impala-ac0f90eb-449d3c61",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 764648487,
+      "sha256": "449d3c61c1c64e054f34f42a64313ee5525c3ebcbeb0452dfc89c0f4c69fbf56",
+      "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-impala-449d3c61/big_driving_tinygrad.pkl"
+    },
+    "jetson_spec": "impala.json"
+  },
+  "warthog": {
+    "name": "Warthog",
+    "manifest_url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-warthog-9160ccee/manifest.json",
+    "egpu": {
+      "model_id": "comma-warthog-8c01fe6b-9160ccee",
+      "filename": "big_driving_tinygrad.pkl",
+      "size": 764648487,
+      "sha256": "9160ccee6245e37e6b9c63cc7dcb18b6ee98a1ed205c65e5bf8a258283448389",
+      "url": "https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-warthog-9160ccee/big_driving_tinygrad.pkl"
+    },
+    "jetson_spec": "warthog.json"
   }
 }

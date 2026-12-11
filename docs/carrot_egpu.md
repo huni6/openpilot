@@ -15,6 +15,9 @@ ajouatom carrot-wip(2026-11-17, `2b202df1`)의 USB eGPU 지원을 이 브랜치(
 | e0623b24 | 콤마가 11/19에 메인에 올렸다가 1분 반 만에 되돌린 모델. 이 브랜치에서 추가. 아래 참고 |
 | Mountain Dew | 콤마 메인 10/10(PR #39047). MD v3의 앞 버전. 이 브랜치에서 추가. 아래 참고 |
 | Train Track | 콤마 PR #39106(10/17)의 모델. 메인에 합쳐지지 않고 PR이 닫혔다. 이 브랜치에서 추가. 아래 참고 |
+| Springbock | 콤마 메인 12/09(PR #39609). 이 브랜치에서 추가. 아래 참고 |
+| Impala | 콤마 PR #39613(12/10 기준 열려 있음)의 모델. 이 브랜치에서 추가. 아래 참고 |
+| Warthog | 콤마 PR #39552의 모델. 메인에 합쳐지지 않고 PR이 닫혔다. 이 브랜치에서 추가. 아래 참고 |
 
 MD v3는 원본에서 은퇴했다. 목록에는 안 나오고, 예전에 받아 둔 파일은 오프로드일 때 자동으로 지운다.
 
@@ -38,10 +41,25 @@ MD v3는 원본에서 은퇴했다. 목록에는 안 나오고, 예전에 받아
 - **입출력:** 고정 런타임으로 PKL을 열어 보면 입력 이름·크기, 상태 되먹임, 출력 구분(18452칸)이 Flip Flop·Light speed 2와 같다. 내비 입력은 없다. ONNX 메타데이터의 체크포인트와 출력 구분도 PKL과 일치한다.
 - **파일 위치:** 릴리스 `egpu-mountain-dew-256f2178`, `egpu-train-track-965bc2f7`. eGPU 전용(`jetson_release` 없음)인 것도 Fairy Tale과 같다.
 
+### Springbock · Impala · Warthog (2026-12-11 추가, 이 브랜치만)
+
+- **출처:** 다른 추가 모델처럼 콤마가 eGPU용으로 컴파일해 올린 PKL을 그대로 쓴다. 다시 컴파일하지 않았다. 콤마가 12월에 LFS 저장소를 허깅페이스 버킷(`commaai/openpilot-lfs`, 주소 `huggingface.co/buckets/commaai/openpilot-lfs/resolve/sha256/<oid>`)으로 옮겨 거기서 받았다.
+  - Springbock: 콤마 `83fa09bf`(PR #39609, 12/09 메인 합류), 체크포인트 `96459b27…/32768`, PKL `165e00a3…`, ONNX `833d8f96…`
+  - Impala: 콤마 PR #39613의 `ac0f90eb`, 체크포인트 `c5a2b4de…/24576`, PKL `449d3c61…`, ONNX `4372a461…`
+  - Warthog: 콤마 PR #39552의 `8c01fe6b`(메인에 합쳐지지 않고 닫힘), 체크포인트 `f835f455…/24576`, PKL `9160ccee…`, ONNX `4eca9a82…`
+  - PKL은 셋 다 764,648,487바이트다. 각 커밋의 LFS 포인터와 받은 파일의 sha256·크기가 일치한다.
+- **런타임:** 셋 다 tinygrad `9ae5c0bd`로 컴파일돼 새 런타임(`f0660608…`)을 만들었다. 다른 고정 런타임과 똑같이 `git archive 9ae5c0bd tinygrad examples/openpilot LICENSE`의 파일만 이름순·시각 0·소유자 0으로 묶은 것이다(같은 방법으로 묶으면 Light speed 2 런타임 `96c6ecc9…`가 바이트까지 똑같이 나온다).
+- **코드 수정:** `9ae5c0bd`에서 두 곳이 바뀌어 맞췄다. 옛 런타임은 원래 경로를 그대로 쓴다.
+  - `lower_and_compile`이 `tinygrad.engine.realize`에서 `tinygrad.codegen.compile`로 옮겨졌다(내용은 같음). `prepare_jit`가 옛 위치에 없으면 새 위치에서 가져온다.
+  - 입출력 복사 캡처가 `Tensor.export`·`Tensor.compile`과 인자 6개짜리 `CapturedJit`로 바뀌었다. `compile_copy`가 `Tensor.export`가 있으면 콤마 `83fa09bf` modeld와 같은 방식으로 만든다.
+- **런타임 해시로 정해지는 동작:** 새 런타임을 검증된 USB 런타임 목록과 복사 캡처 목록에 넣었다. `ec91b74b`(Light speed 2)와 비교해 USB 대기(`AMDDevice.sleep_timeout_ms`, `USBIface.sleep`), 신호 대기 루프, USB 링크 오류 단어(호스트 40번째 바이트)와 `failed with`·`Device hang detected` 문구, AMD 펌웨어 목록이 같다.
+- **입출력:** 새 런타임으로 PKL을 열어 보면 입력 이름·크기, 상태 되먹임, 출력 구분(18452칸)이 Light speed 2·Train Track과 같고, PKL 안의 체크포인트가 ONNX 메타데이터와 일치한다. 내비 입력은 없다.
+- **파일 위치:** 릴리스 `egpu-springbock-165e00a3`, `egpu-impala-449d3c61`, `egpu-warthog-9160ccee`. eGPU 전용(`jetson_release` 없음)이다.
+
 ### 넣지 않은 큰 모델
 
 - 9~10월 콤마의 첫 eGPU 모델(#38930), retargetable(#38933), Cinque v3(#38932), ResAction(#39037), 되돌린 Mountain Dew(#39045): 우리 런타임 4종과 tinygrad가 달라 새 런타임을 만들어야 한다. 실제 eGPU로 확인할 수 있을 때 다시 본다.
-- Fairy Tale 2, Warthog(11/28 이후): tinygrad `9ae5c0bd`에서 실행 코드가 쓰는 함수 위치가 바뀌어 런타임과 코드 수정이 같이 필요하다.
+- Fairy Tale 2(PR #39490, 열린 PR): Springbock과 같은 tinygrad `9ae5c0bd`라 위 새 런타임으로 넣을 수 있다. 이번 요청 대상이 아니어서 넣지 않았다.
 - MD v3: Flip Flop과 체크포인트가 같아 은퇴 상태 그대로 둔다. 재컴파일 PR(#39176 등)도 Flip Flop과 같은 가중치라 넣지 않는다.
 - Cheddar 계열: 콤마 내장 GPU용 작은 모델이라 eGPU 목록 대상이 아니다.
 
@@ -53,7 +71,7 @@ MD v3는 원본에서 은퇴했다. 목록에는 안 나오고, 예전에 받아
 - 연결: 콤마가 USB 호스트여야 하고 5Gbps 이상(SuperSpeed)으로 잡혀야 한다. 같은 포트로 젯슨(Jetlink, 콤마가 장치 쪽)과 동시에 쓸 수는 없다.
 - 전원: GPU에 별도 12V. 브리지가 USB로 보여도 GPU 전원·PCIe 링크가 준비됐다는 뜻은 아니다.
 - 인터넷: 모델을 처음 쓸 때만 필요(모델 약 0.8GB, 런타임 약 2MB, GPU 펌웨어 약 2MB). 모델 서버(`upload.shind0.synology.me`)와,
-  이 브랜치에서 추가한 Fairy Tale·e0623b24·Mountain Dew·Train Track은 깃허브 릴리스(`github.com`, 받을 때 넘겨지는 `release-assets.githubusercontent.com`)와,
+  이 브랜치에서 추가한 Fairy Tale·e0623b24·Mountain Dew·Train Track·Springbock·Impala·Warthog는 깃허브 릴리스(`github.com`, 받을 때 넘겨지는 `release-assets.githubusercontent.com`)와,
   AGNOS 18.4처럼 OS 펌웨어가 런타임과 다를 때는 펌웨어 원본(`gitlab.com` linux-firmware)에도 접속할 수 있어야 한다.
 
 ## 쓰는 법
@@ -97,6 +115,7 @@ eGPU 연결 이력·설치 상태·실행 상태가 없으면 배지를 그리�
 - 근거: 모델 PKL은 처음부터 입력과 출력 버퍼를 따로 두고 컴파일됐고(`examples/openpilot/compile_onnx.py`), 런타임 4종의 JIT는
   매 호출 넘긴 버퍼를 그대로 쓴다. 맥에서 런타임 4종의 tinygrad(Metal)로 같은 모양의 작은 모델을 만들어 400프레임 동안
   버퍼를 바꿔 가며 돌렸더니 기록·출력·복구·초기화가 모두 맞았다. 옛 방식의 줄 빠짐은 맥에서는 재현되지 않았다(콤마 실측이 근거).
+  나중에 넣은 `9ae5c0bd` 런타임(Springbock 등)에서도 같은 시험과 입출력 복사·워프 컴파일 시험을 통과했다.
   eGPU 실기기에서는 확인하지 못했다.
 
 ## AGNOS 와 GPU 펌웨어

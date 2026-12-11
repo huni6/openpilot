@@ -154,7 +154,8 @@ def test_hidden_preferences_migrate_to_full_curated_list(store):
 
 
 
-@pytest.mark.parametrize('model', ['flip-flop', 'light-speed', 'light-speed-2', 'fairy-tale', 'e0623b24', 'mountain-dew', 'train-track'])
+@pytest.mark.parametrize('model', ['flip-flop', 'light-speed', 'light-speed-2', 'fairy-tale', 'e0623b24', 'mountain-dew', 'train-track',
+                                   'springbock', 'impala', 'warthog'])
 def test_fresh_boot_selection_drives_the_egpu_manifest(store, model):
   import os
   import subprocess
@@ -173,7 +174,7 @@ assert C.effective_id() == 'flip-flop'
 def test_catalog_directory_resolves_in_this_source_layout():
   assert C.DIRECTORY.is_dir() and (C.DIRECTORY / 'catalog.json').is_file()
   assert set(C.available()) == {'n16', 'flip-flop', 'light-speed', 'light-speed-2', 'fairy-tale', 'e0623b24',
-                                'mountain-dew', 'train-track'}
+                                'mountain-dew', 'train-track', 'springbock', 'impala', 'warthog'}
   for entry in C.catalog().values():
     assert entry['egpu']['filename'] == 'big_driving_tinygrad.pkl'
 
@@ -181,11 +182,22 @@ def test_catalog_directory_resolves_in_this_source_layout():
 def test_added_comma_models_share_the_light_speed_2_contract():
   # Fairy Tale and e0623b24 are comma PKLs built with Light speed 2's tinygrad (ec91b74b); they reuse its runtime.
   # Mountain Dew (d3f09c9b) and Train Track (02e69816) reuse the N16 and Flip Flop runtimes; same I/O contract.
+  # Springbock, Impala and Warthog (9ae5c0bd) share one new runtime pin; same I/O contract too.
   contract = ('frame_skip', 'input_shapes', 'output_shapes', 'output_slices')
   base = C.model_spec('light-speed-2')
-  for key in ('fairy-tale', 'e0623b24', 'mountain-dew', 'train-track'):
+  for key in ('fairy-tale', 'e0623b24', 'mountain-dew', 'train-track', 'springbock', 'impala', 'warthog'):
     spec, entry = C.model_spec(key), C.catalog()[key]
     assert {k: spec[k] for k in contract} == {k: base[k] for k in contract}
     assert not C.noo(key)
     assert entry['manifest_url'].rsplit('/', 1)[0] == entry['egpu']['url'].rsplit('/', 1)[0]
     assert entry['egpu']['url'].startswith('https://github.com/leehyuk1108/carrotpilot/releases/download/egpu-')
+
+
+def test_tinygrad_9ae5c0bd_runtime_is_a_verified_usb_pin_with_compiled_copies():
+  from openpilot.selfdrive.modeld.egpu_usb_wait import TINYGRAD_9AE5C0BD_RUNTIME_SHA, VERIFIED_USB_RUNTIMES
+  from openpilot.selfdrive.modeld.generic_model_runtime import use_compiled_copies
+  assert TINYGRAD_9AE5C0BD_RUNTIME_SHA in VERIFIED_USB_RUNTIMES
+  assert use_compiled_copies({'runtime': {'sha256': TINYGRAD_9AE5C0BD_RUNTIME_SHA}})
+  assert not use_compiled_copies({'runtime': {'sha256': '0' * 64}})
+  ids = {C.catalog()[key]['egpu']['model_id'] for key in ('springbock', 'impala', 'warthog')}
+  assert ids == {'comma-springbock-83fa09bf-165e00a3', 'comma-impala-ac0f90eb-449d3c61', 'comma-warthog-8c01fe6b-9160ccee'}

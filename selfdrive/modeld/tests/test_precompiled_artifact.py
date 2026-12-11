@@ -75,6 +75,19 @@ def test_retargetable_dispatch_is_compiled_before_use(monkeypatch):
   assert calls == [original]
 
 
+def test_retargetable_dispatch_uses_the_moved_compiler_in_tinygrad_9ae5c0bd(monkeypatch):
+  original, compiled = object(), object()
+  calls = []
+  def lower(linear):
+    calls.append(linear)
+    return compiled
+  monkeypatch.setitem(sys.modules, 'tinygrad.engine.realize', SimpleNamespace())
+  monkeypatch.setitem(sys.modules, 'tinygrad.codegen.compile', SimpleNamespace(lower_and_compile=lower))
+  jit = SimpleNamespace(captured=SimpleNamespace(_linear=original))
+  assert prepare_jit(jit) is jit
+  assert jit.captured._linear is compiled and calls == [original]
+
+
 @pytest.mark.parametrize('serialization,artifact_format,valid', [
   ('persistent-buffer-v1', 'comma-generic-onnx', True),
   ('oob-v1', 'comma-generic-onnx', True),
