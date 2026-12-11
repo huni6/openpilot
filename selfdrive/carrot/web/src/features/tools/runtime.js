@@ -1,6 +1,7 @@
 "use strict";
 
 import { handleWebAutoUpdateStatus, openWebSettingsDialog } from "./web_settings/controller.js";
+import { runPowerMenu } from "./power_menu.js";
 import {
   bindToolsDeviceInfoCopy,
   buildToolsDeviceInfoDialog,
@@ -1288,6 +1289,16 @@ function initToolsPage() {
 
   bindOnce("btnToolsTheme", () => {
     openToolsThemeDialog().catch((e) => showError("theme", e));
+  });
+
+  bindOnce("btnToolsPower", () => {
+    runPowerMenu({
+      openDialog: openAppDialog,
+      post: postJson,
+      toast: showAppToast,
+      text: getUIText,
+      button: document.getElementById("btnToolsPower"),
+    }).catch((e) => showError("power", e));
   });
   syncToolsThemeTile();
 

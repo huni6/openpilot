@@ -247,6 +247,12 @@ function renderUIText() {
   // Tools
   setText("toolsTitle", s.tools);
   setText("toolsHeadTitle", s.tools);
+  const btnToolsPower = document.getElementById("btnToolsPower");
+  if (btnToolsPower) {
+    const powerLabel = getUIText("tools_power", "Power");
+    btnToolsPower.setAttribute("aria-label", powerLabel);
+    btnToolsPower.title = powerLabel;
+  }
   setText("gitCommandsTitle", getUIText("tools_section_update", "Update"));
   setText("toolsShortcutsTitle", getUIText("tools_section_shortcuts", "Shortcuts"));
   setText("userSystemTitle", getUIText("tools_section_device", "Device"));
