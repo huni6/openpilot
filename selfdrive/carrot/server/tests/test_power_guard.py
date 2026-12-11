@@ -34,12 +34,14 @@ class RecordingParams:
 
 
 def submaster(selfdrive=None, device=None):
-  """selfdrive/device: (age_ns, flag) of the latest message, or None if never received."""
-  sm = NS(seen={name: False for name in SUBSCRIBED}, data={}, logMonoTime={name: 0 for name in SUBSCRIBED})
+  """selfdrive/device: (age_ns, flag) or (age_ns, flag, valid) of the latest message, or None if never received."""
+  sm = NS(seen={name: False for name in SUBSCRIBED}, valid={name: False for name in SUBSCRIBED}, data={},
+          logMonoTime={name: 0 for name in SUBSCRIBED})
   for name, field, latest in (("selfdriveState", "enabled", selfdrive), ("deviceState", "started", device)):
     if latest is not None:
-      age_ns, flag = latest
+      age_ns, flag, valid = (*latest, True)[:3]
       sm.seen[name] = True
+      sm.valid[name] = valid
       sm.data[name] = NS(**{field: flag})
       sm.logMonoTime[name] = NOW_NS - age_ns
   return sm
@@ -86,6 +88,7 @@ def test_the_server_broker_subscribes_what_the_guard_reads():
   submaster(selfdrive=(SECOND // 20, False), device=(0, True)),
   submaster(device=(SECOND // 2, False)),                            # offroad: selfdrived not running
   submaster(selfdrive=(60 * SECOND, True), device=(SECOND // 2, False)),  # an old enabled message from the last drive
+  submaster(selfdrive=(SECOND // 20, False, False), device=(0, False)),  # driver camera preview, offroad
 ])
 def test_fresh_disengaged_evidence_is_allowed_after_a_new_poll(monkeypatch, handler, flag, sm):
   broker = FakeBroker(sm)
@@ -103,6 +106,11 @@ def test_fresh_disengaged_evidence_is_allowed_after_a_new_poll(monkeypatch, hand
   (FakeBroker(submaster(selfdrive=(7 * SECOND, False))), "drive_state_unknown"),
   (FakeBroker(submaster(selfdrive=(7 * SECOND, False), device=(0, True))), "drive_state_unknown"),
   (FakeBroker(submaster(device=(5 * SECOND, False))), "drive_state_unknown"),
+  # Invalid messages are not evidence (valid=False is the default; the driver camera preview publishes such).
+  (FakeBroker(submaster(selfdrive=(0, False, False), device=(0, True))), "drive_state_unknown"),
+  (FakeBroker(submaster(device=(0, False, False))), "drive_state_unknown"),
+  # An offroad report older than the last drive state seen says nothing about what happened since.
+  (FakeBroker(submaster(selfdrive=(11 * SECOND // 10, True), device=(18 * SECOND // 10, False))), "drive_state_unknown"),
   (FakeBroker(submaster()), "drive_state_unknown"),
   (FakeBroker(submaster(selfdrive=(0, False)), fail=True), "drive_state_unknown"),
   (None, "drive_state_unknown"),
@@ -141,8 +149,31 @@ class _Poller:
     return [s for s in self.socks if s.latest is not None]
 
 
-@pytest.mark.parametrize("onroad,enabled,status", [(True, False, 200), (True, True, 409), (False, None, 200)])
-def test_real_broker_and_submaster_with_the_server_subscription(monkeypatch, onroad, enabled, status):
+def message(messaging, service, age_s, valid=True, **fields):
+  msg = messaging.new_message(service, valid=valid)
+  for key, value in fields.items():
+    setattr(getattr(msg, service), key, value)
+  msg.logMonoTime = time.monotonic_ns() - int(age_s * SECOND)
+  return msg.to_bytes()
+
+
+# Each case is a list of deliveries; the broker polls after each, the last one inside the request.
+REAL_CASES = {
+  "onroad disengaged": ([{"deviceState": (0.2, dict(started=True)), "selfdriveState": (0.01, dict(enabled=False))}], 200),
+  "onroad engaged": ([{"deviceState": (0.2, dict(started=True)), "selfdriveState": (0.01, dict(enabled=True))}], 409),
+  "offroad": ([{"deviceState": (0.2, dict(started=False))}], 200),
+  "offroad after an old engaged drive state": ([{"selfdriveState": (60, dict(enabled=True))},
+                                                {"deviceState": (0.1, dict(started=False))}], 200),
+  "invalid selfdriveState after engaged": ([{"deviceState": (0.2, dict(started=True)), "selfdriveState": (0.01, dict(enabled=True))},
+                                            {"selfdriveState": (0.01, dict(valid=False))}], 409),
+  "invalid deviceState only": ([{"deviceState": (0.2, dict(started=False, valid=False))}], 409),
+  "offroad older than the last engaged state": ([{"deviceState": (1.8, dict(started=False)), "selfdriveState": (1.1, dict(enabled=True))}], 409),
+}
+
+
+@pytest.mark.parametrize("case", REAL_CASES)
+def test_real_broker_and_submaster_with_the_server_subscription(monkeypatch, case):
+  deliveries, status = REAL_CASES[case]
   from openpilot.selfdrive.carrot.server.live_runtime import broker as broker_module
   messaging = broker_module.messaging  # the module the broker builds its SubMaster from
   socks = {}
@@ -158,13 +189,17 @@ def test_real_broker_and_submaster_with_the_server_subscription(monkeypatch, onr
   monkeypatch.setattr(broker_module, "Params", None)
   broker = broker_module.RealtimeBroker(repo_flavor="c3", include_optional=server_app.REALTIME_BROKER_OPTIONAL,
                                         exclude_services=server_app.REALTIME_BROKER_EXCLUDED)
-  device = messaging.new_message("deviceState", valid=True)
-  device.deviceState.started = onroad
-  socks["deviceState"].latest = device.to_bytes()
-  if onroad:
-    selfdrive = messaging.new_message("selfdriveState", valid=True)
-    selfdrive.selfdriveState.enabled = enabled
-    socks["selfdriveState"].latest = selfdrive.to_bytes()
+
+  def deliver(batch):
+    for service, (age_s, fields) in batch.items():
+      fields = dict(fields)
+      valid = fields.pop("valid", True)
+      socks[service].latest = message(messaging, service, age_s, valid=valid, **fields)
+
+  for batch in deliveries[:-1]:
+    deliver(batch)
+    broker.poll(0)
+  deliver(deliveries[-1])
 
   params = RecordingParams()
   monkeypatch.setattr(system, "HAS_PARAMS", True)

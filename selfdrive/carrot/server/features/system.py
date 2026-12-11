@@ -123,10 +123,11 @@ def is_drive_engaged(request: web.Request) -> bool:
 # Reboot, power off and recalibrate stop openpilot at once (manager exits its
 # loop as soon as DoReboot/DoShutdown is set). The cached live snapshot is only
 # refreshed while a page polls /api/live_runtime, so it can be empty or minutes
-# old. These actions poll again and need positive, fresh evidence of being
-# disengaged: a selfdriveState that is not enabled, or a deviceState that is not
-# started (selfdrived only runs while started; manager follows the same flag).
-# Anything else, including a missing or unreadable message, is refused.
+# old. These actions poll again and need positive, fresh, valid evidence of
+# being disengaged: a selfdriveState that is not enabled, or a deviceState that
+# is not started and was published after the last selfdriveState seen
+# (selfdrived only runs while started; manager follows the same flag). Anything
+# else, including a missing, invalid or unreadable message, is refused.
 ENGAGEMENT_SERVICES = ("selfdriveState", "deviceState")
 _SELFDRIVE_MAX_AGE_NS = 1_000_000_000
 _DEVICE_STATE_MAX_AGE_NS = 2_000_000_000  # hardwared publishes at 2 Hz
@@ -134,17 +135,21 @@ _DEVICE_STATE_MAX_AGE_NS = 2_000_000_000  # hardwared publishes at 2 Hz
 
 def _fresh_engagement(sm: Any, now_ns: int) -> str:
   """'engaged', 'disengaged' or 'unknown' from the SubMaster's latest messages."""
-  def fresh(name: str, max_age_ns: int) -> bool:
-    if not sm.seen.get(name):
+  def evidence(name: str, max_age_ns: int) -> bool:
+    # valid=False is the message default; the driver camera preview publishes such selfdriveStates.
+    if not sm.seen.get(name) or not sm.valid.get(name):
       return False
     age_ns = now_ns - int(sm.logMonoTime[name])
     return 0 <= age_ns <= max_age_ns
 
   try:
-    if fresh("selfdriveState", _SELFDRIVE_MAX_AGE_NS):
+    if evidence("selfdriveState", _SELFDRIVE_MAX_AGE_NS):
       return "engaged" if bool(sm.data["selfdriveState"].enabled) else "disengaged"
-    if fresh("deviceState", _DEVICE_STATE_MAX_AGE_NS) and not bool(sm.data["deviceState"].started):
-      return "disengaged"
+    if evidence("deviceState", _DEVICE_STATE_MAX_AGE_NS) and not bool(sm.data["deviceState"].started):
+      # Offroad only counts if it was reported after the last drive state this server saw.
+      last_drive_ns = int(sm.logMonoTime["selfdriveState"]) if sm.seen.get("selfdriveState") else -1
+      if int(sm.logMonoTime["deviceState"]) > last_drive_ns:
+        return "disengaged"
   except Exception:
     pass
   return "unknown"
