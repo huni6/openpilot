@@ -9,7 +9,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from cluster_config import BLUE, DEFAULT_LANE_WIDTH_M, MAX_SPEED_KPH, SHOW_PLOT_MODE_PARAM
+from cluster_config import (BLUE, CLUSTER_LANE_CHANGE_EFFECT_PARAM, DEFAULT_LANE_WIDTH_M, MAX_SPEED_KPH,
+                            SHOW_PLOT_MODE_PARAM, normalize_cluster_lane_change_effect)
 from cluster_models import (
     ClusterUiState,
     DebugPlotSnapshot,
@@ -221,6 +222,7 @@ class OpenpilotLiveSource:
 
             state = self._with_phone_media(state)
             state = self._with_safety_sign(state)
+            state = self._with_lane_change_effect(state)
             self.last_state = self._with_debug_state(state)
             self.frames += 1
             return self.last_state
@@ -994,6 +996,24 @@ class OpenpilotLiveSource:
         if kind is None and state.safety_sign_type is None:
             return state
         return replace(state, safety_sign_type=kind, safety_sign_distance_m=distance_m, safety_sign_limit_kph=limit_kph)
+
+    def _with_lane_change_effect(self, state: ClusterUiState) -> ClusterUiState:
+        """ClusterHudLaneChangeEffect for layout 3 (display only), re-read every second so a change shows at once."""
+        now = time.monotonic()
+        cached = getattr(self, "_lane_change_effect_cache", None)
+        if cached is None or now - cached[0] >= 1.0:
+            raw = None
+            params = getattr(self, "params", None)
+            if params is not None:
+                try:
+                    raw = params.get_int(CLUSTER_LANE_CHANGE_EFFECT_PARAM)
+                except Exception:
+                    raw = None
+            cached = (now, normalize_cluster_lane_change_effect(raw))
+            self._lane_change_effect_cache = cached
+        if cached[1] == state.lane_change_effect:
+            return state
+        return replace(state, lane_change_effect=cached[1])
 
     def _speed_safety_factor(self) -> float:
         """AutoNaviSpeedSafetyFactor (percent) as a factor, re-read every 5 s."""

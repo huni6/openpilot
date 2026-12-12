@@ -248,6 +248,8 @@ class ClusterUiState:
     safety_sign_type: int | None = None
     safety_sign_distance_m: int | None = None
     safety_sign_limit_kph: int | None = None
+    # ClusterHudLaneChangeEffect for layout 3: 0 the ambient curtain, 1 the shooting star
+    lane_change_effect: int = 0
     debug_ui_visible: bool = False
     center_clock_text: str | None = None
     planned_speed_kph: float | None = None

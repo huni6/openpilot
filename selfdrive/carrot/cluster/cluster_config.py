@@ -90,6 +90,12 @@ CLUSTER_DISPLAY_MODE_EVENTS = 2
 CLUSTER_DISPLAY_MODE_CUSTOM = 3
 CLUSTER_DISPLAY_MODE_MAX = 6
 CLUSTER_DISPLAY_MODE_DEFAULT = CLUSTER_DISPLAY_MODE_BASIC
+# ClusterHudLaneChangeEffect: what display mode 3 draws along the top on the turn signal's side. 0 the "ambient"
+# curtain (the default, as before), 1 the design's "shooting star": a glowing head with a tail and sparks.
+CLUSTER_LANE_CHANGE_EFFECT_PARAM = "ClusterHudLaneChangeEffect"
+CLUSTER_LANE_CHANGE_EFFECT_AMBIENT = 0
+CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR = 1
+CLUSTER_LANE_CHANGE_EFFECT_DEFAULT = CLUSTER_LANE_CHANGE_EFFECT_AMBIENT
 CLUSTER_RADAR_INFO_NONE = 0
 CLUSTER_RADAR_INFO_VEHICLE_SPEED = 1
 CLUSTER_RADAR_INFO_VEHICLE_SPEED_DISTANCE = 2
@@ -337,6 +343,21 @@ def normalize_cluster_display_mode(value: object) -> int:
     if CLUSTER_DISPLAY_MODE_OFF <= mode <= CLUSTER_DISPLAY_MODE_MAX:
         return mode
     return CLUSTER_DISPLAY_MODE_DEFAULT
+
+
+def normalize_cluster_lane_change_effect(value: object) -> int:
+    """ClusterHudLaneChangeEffect as 0 (ambient) or 1 (shooting star); anything else is the default, 0."""
+    if isinstance(value, bytes):
+        value = value.decode("utf-8", "ignore")
+    if isinstance(value, bool):
+        return CLUSTER_LANE_CHANGE_EFFECT_DEFAULT
+    try:
+        effect = int(str(value).strip()) if isinstance(value, str) else int(value)
+    except (TypeError, ValueError):
+        return CLUSTER_LANE_CHANGE_EFFECT_DEFAULT
+    if effect in (CLUSTER_LANE_CHANGE_EFFECT_AMBIENT, CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR):
+        return effect
+    return CLUSTER_LANE_CHANGE_EFFECT_DEFAULT
 
 
 def cluster_display_shows_events(mode: int) -> bool:

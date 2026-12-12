@@ -581,6 +581,9 @@ class Layout3DrawMixin:
       self._l3_linear(x0, 0.0, L3.DESIGN_W * 0.5, 76.0, body, horizontal=False)
       rl.draw_rectangle_rec(rl.Rectangle(x0, 0.0, L3.DESIGN_W * 0.5, 6.0), rl.Color(*bar))
       return
+    if view.lane_effect == L3.LANE_EFFECT_SHOOTING_STAR:
+      self._l3_shooting_star(view, left)
+      return
     length, alpha = L3.ambient_span(view.lane_phase)
     if length < 2.0 or alpha <= 0.005:
       return
@@ -601,3 +604,37 @@ class Layout3DrawMixin:
     ys_body = sorted({0.0, *(f * L3.CURTAIN_H for f, _ in body)})
     self._l3_grid(xs, ys_body, lambda px, py: L3.with_alpha(L3.stop_color(body, py / L3.CURTAIN_H), ramp(px)))
     self._l3_grid(xs, [0.0, 4.0], lambda px, py: L3.with_alpha(L3.stop_color(edge, py / 4.0), ramp(px)))
+
+  def _l3_shooting_star(self, view: L3.Layout3View, left: bool) -> None:
+    """The design's shooting star, kept in its half above STAR_CLIP_H: a tail along the top edge, the head's glow,
+    then the sparks."""
+    mid = L3.DESIGN_W * 0.5
+    lo, hi = (0.0, mid) if left else (mid, L3.DESIGN_W)
+    out = -1.0 if left else 1.0
+    head = mid + out * view.star_travel
+    color = L3.LANE_CHANGE
+
+    tail = L3.STAR_TAIL + view.star_sweep
+    stops = L3.star_tail_stops(color, tail)
+    end = head - out * tail
+    a, b = max(lo, min(head, end)), min(hi, max(head, end))
+    if b - a > 0.5:
+      xs = sorted({a, b, *(px for f, _ in stops if a < (px := head - out * f * tail) < b)})
+      self._l3_grid(xs, [0.0, L3.STAR_TAIL_H],
+                    lambda px, py: L3.stop_color(stops, abs(px - head) / tail))
+
+    r = L3.STAR_HEAD_R
+    a, b = max(lo, head - r), min(hi, head + r)
+    if b - a > 0.5:
+      head_stops = L3.star_head_stops(color)
+      cy = L3.STAR_HEAD_Y
+      cols = max(1, math.ceil((b - a) / 4.0))
+      xs = [a + (b - a) * i / cols for i in range(cols + 1)]
+      bottom = min(L3.STAR_CLIP_H, cy + r)
+      rows = max(1, math.ceil(bottom / 4.0))
+      ys = [bottom * j / rows for j in range(rows + 1)]
+      self._l3_grid(xs, ys, lambda px, py: L3.stop_color(head_stops, math.hypot(px - head, py - cy) / r))
+
+    for x, y, radius, life in view.sparks:
+      if lo <= x <= hi and y <= L3.STAR_CLIP_H:
+        rl.draw_circle_v(rl.Vector2(x, y), radius, rl.Color(*L3.rgba(color[0], color[1], color[2], life * 0.85)))

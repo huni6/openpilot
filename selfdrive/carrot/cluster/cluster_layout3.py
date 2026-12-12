@@ -11,6 +11,9 @@ are kept for when it does.)
 A 12-hour clock at the top, the phone's music (cover, title, artist) on the right. Openpilot engaged lights a green
 wash along the bottom, a blind spot an orange "horizon" wash on its side, and the turn signal (or a lane change) an "ambient" curtain along the top
 half on its side, white. Signalling into an occupied blind spot turns both red and pulses them every 1.3 s.
+ClusterHudLaneChangeEffect 1 swaps the curtain for the design's "shooting star": a glowing head flies out from the
+centre along the top edge with a tapered tail, shedding sparks. At the HUD's 10 FPS the head jumps up to ~190 px a
+frame, so the tail also covers the stretch it swept since the last frame and the sparks are spread along it.
 
 The design is 1920x462; the panel is 1920x480. The washes run the full panel height and the curtain hugs the top edge,
 the content keeps the design's own positions shifted down by CONTENT_Y so its 231 px centre line sits at the panel's.
@@ -21,7 +24,8 @@ Everything here is free of raylib so it can be tested on a Mac; cluster_layout3_
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+import random
+from dataclasses import dataclass, field
 
 try:
   from cluster_config import kst_clock_text_12h
@@ -95,6 +99,22 @@ ENGAGE_FADE_S = 0.32
 SIGN_FADE_S = 0.2
 MAX_DT_S = 0.25          # one frame's step: real time at the HUD's 5-30 FPS, bounded across a stall
 SIGNAL_HOLD_S = 0.7      # bridges the gaps of a flashing turn-signal input
+CURTAIN_LOOP_RATE = 0.82  # ambient curtain loops a second
+LANE_EFFECT_AMBIENT = 0
+LANE_EFFECT_SHOOTING_STAR = 1
+# The shooting star (the design's lcEffect 'shooting'), in design px along the top edge from the centre.
+STAR_LOOP_RATE = 0.95     # loops a second
+STAR_TRAVEL = 1120.0      # over a loop, with an ease-out; past the panel edge so the head leaves the screen
+STAR_EASE = 1.8
+STAR_TAIL = 280.0
+STAR_TAIL_HEAD = 0.18     # the white-to-colour part of the tail, as a fraction of STAR_TAIL
+STAR_TAIL_H = 6.0
+STAR_HEAD_R = 28.0
+STAR_HEAD_Y = 3.0
+STAR_CLIP_H = 110.0       # the effect stays in its half, above this
+SPARK_RATE = 33.0         # a second: the design's 55% chance a frame at 60 FPS
+SPARK_DECAY = 1.9         # life (1 -> 0) lost a second
+SPARK_MAX = 48
 MARQUEE_GAP = 64.0
 MARQUEE_SPEED = 56.0     # px/s
 MARQUEE_MIN_S = 6.5
@@ -324,6 +344,26 @@ def ambient_span(phase: float) -> tuple[float, float]:
   return 960.0, 1.0 - (phase - 0.72) / 0.28
 
 
+def star_travel(phase: float) -> float:
+  """How far the shooting star's head is from the centre at a loop phase 0..1."""
+  return STAR_TRAVEL * (1.0 - (1.0 - phase) ** STAR_EASE)
+
+
+@dataclass(slots=True)
+class Spark:
+  x: float
+  y: float
+  vx: float
+  vy: float
+  size: float
+  life: float = 1.0
+
+  def advance(self, dt: float) -> None:
+    self.x += self.vx * dt
+    self.y += self.vy * dt
+    self.life -= dt * SPARK_DECAY
+
+
 def signal_side(state: ClusterUiState) -> str | None:
   """The side the driver is moving to: a lane change in progress, otherwise a single turn signal (hazards: none)."""
   if state.lane_change in ("left", "right"):
@@ -347,16 +387,25 @@ class Layout3View:
   engage: float
   sign: SafetySign | None          # the sign to draw: the current one, or the last one while it fades out
   sign_alpha: float
+  lane_effect: int = LANE_EFFECT_AMBIENT
+  star_travel: float = 0.0         # the shooting star's head, px from the centre
+  star_sweep: float = 0.0          # how far the head moved since the last frame (the tail covers it too)
+  sparks: tuple[tuple[float, float, float, float], ...] = field(default=())   # (x, y, radius, life)
 
 
 class Layout3Animator:
   """Frame-to-frame state: the curtain loop, the held signal side and the CSS-style fades."""
 
-  def __init__(self) -> None:
+  def __init__(self, seed: int | None = None) -> None:
     self._last: float | None = None
     self._side: str | None = None
     self._side_seen = -1e9
     self._phase = 0.0
+    self._effect = LANE_EFFECT_AMBIENT
+    self._sweep = 0.0
+    self._sparks: list[Spark] = []
+    self._spark_due = 0.0
+    self._rng = random.Random(seed)
     self._bsd = [0.0, 0.0]
     self._engage = 0.0
     self._sign: SafetySign | None = None
@@ -371,20 +420,35 @@ class Layout3Animator:
     dt = 0.0 if self._last is None else min(MAX_DT_S, max(0.0, now - self._last))
     self._last = now
 
+    effect = LANE_EFFECT_SHOOTING_STAR if state.lane_change_effect == LANE_EFFECT_SHOOTING_STAR else LANE_EFFECT_AMBIENT
+    if effect != self._effect:
+      self._effect = effect
+      self._phase = 0.0
+      self._sparks.clear()
     side = signal_side(state)
     if side is not None:
       if side != self._side:
         self._phase = 0.0
+        self._sparks.clear()
       self._side = side
       self._side_seen = now
     elif self._side is not None and now - self._side_seen > SIGNAL_HOLD_S:
       self._side = None
       self._phase = 0.0
-    if self._side is not None:
-      self._phase = (self._phase + dt * 0.82) % 1.0
-
     left_col = self._side == "left" and bool(state.left_blindspot)
     right_col = self._side == "right" and bool(state.right_blindspot)
+
+    star = effect == LANE_EFFECT_SHOOTING_STAR
+    self._sweep = 0.0
+    if self._side is not None:
+      previous = self._phase
+      self._phase = (self._phase + dt * (STAR_LOOP_RATE if star else CURTAIN_LOOP_RATE)) % 1.0
+      if star and not (left_col or right_col):
+        self._step_star(previous, dt)
+      else:
+        self._sparks.clear()
+    else:
+      self._sparks.clear()
     pulse = pulse_alpha(now)
     for i, (active, col) in enumerate(((state.left_blindspot, left_col), (state.right_blindspot, right_col))):
       self._bsd[i] = pulse if col else self._fade(self._bsd[i], 1.0 if active else 0.0, dt, BSD_FADE_S)
@@ -396,7 +460,37 @@ class Layout3Animator:
     if self._sign_alpha <= 0.0:
       self._sign = None
     return Layout3View(now, self._side, self._phase, left_col or right_col, pulse,
-                       self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha)
+                       self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha,
+                       lane_effect=effect, star_travel=star_travel(self._phase), star_sweep=self._sweep,
+                       sparks=tuple((sp.x, sp.y, sp.size, sp.life) for sp in self._sparks))
+
+  def _step_star(self, previous: float, dt: float) -> None:
+    """Move the sparks and shed new ones along the stretch the head swept this frame, each already aged by the part
+    of the frame since it was shed, so a low frame rate leaves a trail instead of a clump at the head."""
+    start = star_travel(previous) if self._phase >= previous else 0.0   # a new loop starts at the centre
+    end = star_travel(self._phase)
+    self._sweep = max(0.0, end - start)
+    for spark in self._sparks:
+      spark.advance(dt)
+    self._sparks = [spark for spark in self._sparks if spark.life > 0.0]
+
+    out = -1.0 if self._side == "left" else 1.0
+    self._spark_due += dt * SPARK_RATE
+    count = int(self._spark_due)
+    self._spark_due -= count
+    rng = self._rng
+    for i in range(count):
+      along = (i + 1) / count            # 1: shed just now, at the head
+      x = DESIGN_W * 0.5 + out * (start + (end - start) * along)
+      spark = Spark(x, 3.0 + rng.random() * 5.0, -out * (20.0 + rng.random() * 60.0), 14.0 + rng.random() * 28.0,
+                    1.5 + rng.random() * 2.0)
+      if not 0.0 <= x <= DESIGN_W:
+        continue
+      spark.advance((1.0 - along) * dt)
+      if spark.life > 0.0:
+        self._sparks.append(spark)
+    if len(self._sparks) > SPARK_MAX:
+      del self._sparks[:len(self._sparks) - SPARK_MAX]
 
 
 def over_bg(color: Color, alpha: float) -> Color:
@@ -437,6 +531,25 @@ def curtain_stops(color: Color, alpha: float):
           (1.0, rgba(r, g, b, 0.0)))
   edge = ((0.0, rgba(r, g, b, 0.92 * alpha)), (1.0, rgba(r, g, b, 0.25 * alpha)))
   return body, edge
+
+
+def star_tail_stops(color: Color, length: float):
+  """The shooting star's tail from the head (0) back to its end (1): white into the colour over the design's first
+  50 px, then fading out. A tail stretched past STAR_TAIL (to cover a frame's sweep) keeps that 50 px head and
+  stretches the fade."""
+  r, g, b, _ = color
+  length = max(STAR_TAIL, length)
+  head_px = STAR_TAIL_HEAD * STAR_TAIL
+  stretch = (length - head_px) / (STAR_TAIL - head_px)
+  mid = (head_px + (0.6 * STAR_TAIL - head_px) * stretch) / length
+  return ((0.0, rgba(255, 255, 255, 0.96)), (head_px / length, rgba(r, g, b, 0.88)), (mid, rgba(r, g, b, 0.25)),
+          (1.0, rgba(r, g, b, 0.0)))
+
+
+def star_head_stops(color: Color):
+  """The head's glow, from its centre out to STAR_HEAD_R."""
+  r, g, b, _ = color
+  return ((0.0, rgba(255, 255, 255, 1.0)), (0.35, rgba(r, g, b, 0.75)), (1.0, rgba(r, g, b, 0.0)))
 
 
 def collision_bar_stops(pulse: float):
