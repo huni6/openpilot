@@ -4,6 +4,13 @@
   "notes": [
     {
       "commits": [
+        "3a6b2972"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)의 차선변경 효과를 고를 수 있습니다. 당근웹 설정 › 화면 › 외부 HUD › '외부 HUD 차선변경 효과'에서 0은 지금처럼 흰 빛 커튼, 1은 별똥별입니다. 별똥별은 깜빡이를 켠 쪽 맨 위로 빛나는 별이 꼬리와 불꽃 가루를 끌며 날아갑니다. 사각지대에 차가 있으면 전처럼 빨간 경고만 나옵니다.",
+      "en": "You can pick the lane change effect of the external HUD's new cluster (display mode 3): Carrot Web Settings > Display > External HUD > 'External HUD Lane Change Effect', 0 the white glow curtain as before, 1 a shooting star that flies along the top on the signalled side with a tail and sparks. A car in the blind spot still shows only the red warning."
+    },
+    {
+      "commits": [
         "3709aaa1"
       ],
       "ko": "외부 HUD(TURZX 9.2) 화면이 주행 중 뚝뚝 끊기거나 깨지던 문제를 고쳤습니다. 화면 한 장을 여러 조각으로 나눠 보내던 것을 한 덩어리로 보내도록 바꿔, 패널이 밀리지 않고 매 장을 바로 그립니다. 설정은 바꿀 필요 없습니다.",
