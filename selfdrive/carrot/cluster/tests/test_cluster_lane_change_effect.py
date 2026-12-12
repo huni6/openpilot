@@ -46,16 +46,18 @@ def run(animator, state, seconds, fps, start=100.0):
 
 def test_the_setting_normalizes_to_ambient_or_shooting_star():
   assert L3.LANE_EFFECT_AMBIENT == 0 and L3.LANE_EFFECT_SHOOTING_STAR == STAR == 1
-  for raw, expected in ((None, 0), (0, 0), (1, 1), ("1", 1), (b"1", 1), (2, 0), (-1, 0), ("x", 0), (True, 0)):
+  for raw, expected in ((None, 1), (0, 0), (1, 1), ("0", 0), (b"0", 0), ("1", 1), (b"1", 1), (2, 1), (-1, 1), ("x", 1),
+                        (True, 1), (False, 1)):
     assert normalize_cluster_lane_change_effect(raw) == expected, raw
 
 
 def test_the_setting_is_registered_and_in_carrot_web_external_hud_basic():
   keys = (ROOT / "common" / "params_keys.h").read_text()
-  assert '{"ClusterHudLaneChangeEffect", {PERSISTENT, INT, "0"}},' in keys
+  assert '{"ClusterHudLaneChangeEffect", {PERSISTENT, INT, "1"}},' in keys, "the shooting star by default"
   catalog = json.loads((ROOT / "selfdrive" / "carrot_settings.json").read_text())
   entry = next(p for p in catalog["params"] if p["name"] == CLUSTER_LANE_CHANGE_EFFECT_PARAM)
-  assert (entry["min"], entry["max"], entry["default"]) == (0, 1, 0)
+  assert (entry["min"], entry["max"], entry["default"]) == (0, 1, 1)
+  assert entry["title"].endswith("(1)") and entry["etitle"].endswith("(1)") and entry["ctitle"].endswith("(1)")
   for key in ("descr", "edescr", "cdescr"):
     assert "\n0: " in entry[key] and "\n1: " in entry[key], key
   assert "별똥별" in entry["descr"] and "Shooting star" in entry["edescr"]
@@ -70,7 +72,7 @@ def test_live_source_reads_the_setting_once_a_second(monkeypatch):
   reads = []
 
   class FakeParams:
-    value = 1
+    value = 0
 
     def get_int(self, key):
       reads.append(key)
@@ -79,18 +81,18 @@ def test_live_source_reads_the_setting_once_a_second(monkeypatch):
   clock = [50.0]
   monkeypatch.setattr(cluster_live.time, "monotonic", lambda: clock[0])
   state = base_state()
-  assert state.lane_change_effect == 0
-  assert source._with_lane_change_effect(state).lane_change_effect == 1
-  source.params.value = 0
+  assert state.lane_change_effect == 1, "the shooting star by default"
+  assert source._with_lane_change_effect(state).lane_change_effect == 0
+  source.params.value = 1
   clock[0] += 0.5
-  assert source._with_lane_change_effect(state).lane_change_effect == 1, "cached for a second"
+  assert source._with_lane_change_effect(state).lane_change_effect == 0, "cached for a second"
   clock[0] += 0.6
-  assert source._with_lane_change_effect(state) is state, "back to ambient, the state is passed through"
+  assert source._with_lane_change_effect(state) is state, "back to the star, the state is passed through"
   assert reads == [CLUSTER_LANE_CHANGE_EFFECT_PARAM] * 2
   source.params = None
   source._lane_change_effect_cache = None
-  assert source._with_lane_change_effect(replace(state, lane_change_effect=1)).lane_change_effect == 0, \
-    "no Params (a Mac run): the default"
+  assert source._with_lane_change_effect(replace(state, lane_change_effect=0)).lane_change_effect == 1, \
+    "no Params (a Mac run, or a params build without the key): the default, the star"
 
 
 def test_star_travel_and_tail_follow_the_design():
@@ -107,9 +109,12 @@ def test_star_travel_and_tail_follow_the_design():
   assert L3.star_tail_stops(color, 100.0) == stops, "never shorter than the design's tail"
 
 
-def test_ambient_stays_the_default():
+def test_the_shooting_star_is_the_default_and_0_is_the_ambient_curtain():
   animator = L3.Layout3Animator(seed=1)
-  views = run(animator, base_state(**LEFT), 0.5, 10)
+  star = run(animator, base_state(**LEFT), 0.5, 10)[-1]
+  assert star.lane_effect == STAR and star.sparks, "nothing set: the shooting star"
+  animator = L3.Layout3Animator(seed=1)
+  views = run(animator, base_state(**LEFT, lane_change_effect=L3.LANE_EFFECT_AMBIENT), 0.5, 10)
   assert all(v.lane_effect == L3.LANE_EFFECT_AMBIENT and v.sparks == () and v.star_sweep == 0.0 for v in views)
   assert views[-1].lane_phase == pytest.approx(0.5 * L3.CURTAIN_LOOP_RATE)
 

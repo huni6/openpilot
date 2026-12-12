@@ -184,7 +184,7 @@ inline static std::unordered_map<std::string, ParamKeyAttributes> keys = {
     {"ClusterHudLiveFps", {PERSISTENT, INT, "1"}},
     {"ClusterHudScreenMode", {PERSISTENT, INT, "0"}},
     {"ClusterHudDisplayMode", {PERSISTENT, INT, "1"}},
-    {"ClusterHudLaneChangeEffect", {PERSISTENT, INT, "0"}},
+    {"ClusterHudLaneChangeEffect", {PERSISTENT, INT, "1"}},
     {"ClusterHudCameraViewMode", {PERSISTENT, INT, "0"}},
     {"ClusterHudRadarInfo", {PERSISTENT, INT, "4"}},
     {"ClusterHudRadarDisplay", {PERSISTENT, INT, "0"}},

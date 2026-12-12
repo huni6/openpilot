@@ -24,7 +24,7 @@ def base_state(**changes):
   quiet = {"event_text": "", "event_detail": "", "event_level": "", "cruise_display_state": "off", "lfa_active": False, "left_signal": False,
            "right_signal": False, "left_blindspot": False, "right_blindspot": False, "lane_change": None,
            "safety_sign_type": None, "safety_sign_distance_m": None, "safety_sign_limit_kph": None,
-           "phone_media": None}
+           "phone_media": None, "lane_change_effect": L3.LANE_EFFECT_AMBIENT}   # these tests check the curtain
   quiet.update(changes)
   return replace(ClusterSimulator().update(SimulatorInput(), 0.05), **quiet)
 

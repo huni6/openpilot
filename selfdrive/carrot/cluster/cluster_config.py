@@ -90,12 +90,13 @@ CLUSTER_DISPLAY_MODE_EVENTS = 2
 CLUSTER_DISPLAY_MODE_CUSTOM = 3
 CLUSTER_DISPLAY_MODE_MAX = 6
 CLUSTER_DISPLAY_MODE_DEFAULT = CLUSTER_DISPLAY_MODE_BASIC
-# ClusterHudLaneChangeEffect: what display mode 3 draws along the top on the turn signal's side. 0 the "ambient"
-# curtain (the default, as before), 1 the design's "shooting star": a glowing head with a tail and sparks.
+# ClusterHudLaneChangeEffect: what display mode 3 draws along the top on the side openpilot changes lanes to. 0 the
+# "ambient" curtain, 1 the design's "shooting star": a glowing head with a tail and sparks (the default since
+# 2026-12-12).
 CLUSTER_LANE_CHANGE_EFFECT_PARAM = "ClusterHudLaneChangeEffect"
 CLUSTER_LANE_CHANGE_EFFECT_AMBIENT = 0
 CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR = 1
-CLUSTER_LANE_CHANGE_EFFECT_DEFAULT = CLUSTER_LANE_CHANGE_EFFECT_AMBIENT
+CLUSTER_LANE_CHANGE_EFFECT_DEFAULT = CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR
 CLUSTER_RADAR_INFO_NONE = 0
 CLUSTER_RADAR_INFO_VEHICLE_SPEED = 1
 CLUSTER_RADAR_INFO_VEHICLE_SPEED_DISTANCE = 2
@@ -346,7 +347,7 @@ def normalize_cluster_display_mode(value: object) -> int:
 
 
 def normalize_cluster_lane_change_effect(value: object) -> int:
-    """ClusterHudLaneChangeEffect as 0 (ambient) or 1 (shooting star); anything else is the default, 0."""
+    """ClusterHudLaneChangeEffect as 0 (ambient) or 1 (shooting star); anything else is the default, 1."""
     if isinstance(value, bytes):
         value = value.decode("utf-8", "ignore")
     if isinstance(value, bool):
