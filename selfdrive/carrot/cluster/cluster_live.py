@@ -990,9 +990,11 @@ class OpenpilotLiveSource:
         return value if value >= 0 else default
 
     def _with_safety_sign(self, state: ClusterUiState) -> ClusterUiState:
-        """The speed camera carrotMan slows for, for layout 3's sign (display only)."""
+        """The speed camera Carrot slows for (the navigation app's, else the car's own navigation's), for layout 3's
+        sign (display only). Called with a fresh carState."""
         carrot_man = self._service_data("carrotMan") if self._service_alive("carrotMan") else None
-        kind, distance_m, limit_kph = safety_sign_ahead(carrot_man, self._speed_safety_factor())
+        car_state = self._service_data("carState")
+        kind, distance_m, limit_kph = safety_sign_ahead(carrot_man, self._speed_safety_factor(), car_state)
         if kind is None and state.safety_sign_type is None:
             return state
         return replace(state, safety_sign_type=kind, safety_sign_distance_m=distance_m, safety_sign_limit_kph=limit_kph)

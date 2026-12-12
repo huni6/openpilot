@@ -1,22 +1,25 @@
-"""HUD layout 3 (ClusterHudDisplayMode 3): the "1920x462 Openpilot Custom Cluster v13.2" design, pure logic.
+"""HUD layout 3 (ClusterHudDisplayMode 3): the "1920x462 Openpilot Custom Cluster v14" design, pure logic.
 
-Ported from leehyuk1108/carrotpilot WIP-FR (2026-12-11) without its alert banner: this screen shows no comma event in
-the middle (modes 2 and 4-6 keep the ambient screen's event line).
+Ported from leehyuk1108/carrotpilot WIP-FR (2026-12-11, v13.2) without its alert banner: this screen shows no comma
+event in the middle (modes 2 and 4-6 keep the ambient screen's event line). v14 (2026-12-12) lifts the left group,
+the camera sign and the music up out of the steering wheel's shadow and makes the engaged wash taller (132 px).
 
 Left: the speed, the set speed, a 0-200 speed bar (set-speed headroom, set-speed marker, speed-camera notch) and four
 follow-distance pills. Next to it, while a speed camera is ahead, its sign: the posted limit in a red ring, the
 distance to it under it and what it is under that. The speed turns red above the limit. (This branch's carrotMan
-has no display-only sign fields, so the sign comes from the camera carrot slows for, xSpd*; the other kinds' drawings
-are kept for when it does.)
+has no display-only sign fields, so the sign comes from the camera carrot slows for: the navigation app's, xSpd*, else
+the car's own navigation's, carState.speedLimit, shown without a distance. The other kinds' drawings are kept for
+when it does.)
 A 12-hour clock at the top, the phone's music (cover, title, artist) on the right. Openpilot engaged lights a green
-wash along the bottom, a blind spot an orange "horizon" wash on its side, and the turn signal (or a lane change) an "ambient" curtain along the top
-half on its side, white. Signalling into an occupied blind spot turns both red and pulses them every 1.3 s.
+wash along the bottom, a blind spot an orange "horizon" wash on its side, and openpilot's lane change (not a turn
+signal alone) an "ambient" curtain along the top half on its side, white. Signalling into an occupied blind spot (a
+turn signal is enough) turns both red and pulses them every 1.3 s.
 ClusterHudLaneChangeEffect 1 swaps the curtain for the design's "shooting star": a glowing head flies out from the
 centre along the top edge with a tapered tail, shedding sparks. At the HUD's 10 FPS the head jumps up to ~190 px a
 frame, so the tail also covers the stretch it swept since the last frame and the sparks are spread along it.
 
 The design is 1920x462; the panel is 1920x480. The washes run the full panel height and the curtain hugs the top edge,
-the content keeps the design's own positions shifted down by CONTENT_Y so its 231 px centre line sits at the panel's.
+the content keeps the design's own positions shifted down by CONTENT_Y (the design's 462 px centred in the 480).
 Fonts are Asta Sans (asked for on this branch instead of WIP-FR's Wanted Sans), cut to the weights WIP-FR used:
 Regular where the design asks for 200-400, Medium, SemiBold and Bold.
 Everything here is free of raylib so it can be tested on a Mac; cluster_layout3_draw.py does the drawing.
@@ -55,19 +58,21 @@ TICK_TEXT: Color = (255, 255, 255, 115)    # rgba(255,255,255,0.45)
 CRUISE_OFF: Color = (255, 255, 255, 56)    # rgba(255,255,255,0.22)
 COVER_LINE: Color = (255, 255, 255, 36)
 
-# left driving group (design px): left 90, top 96, width 360
+# left driving group (design px): left 90, top 40, width 360. v14 lifted it (and the camera and the music) from v13.2's
+# top 96 so the steering wheel's rim no longer hides its lower rows.
+LEFT_TOP = 40.0
 LEFT_X, LEFT_W = 90.0, 360.0
 LEFT_CX = LEFT_X + LEFT_W * 0.5
-SPEED_CY = 96.0 + 70.0                     # row 1: 140 px
-CRUISE_CY = 96.0 + 140.0 + 10.0 + 27.0     # row 2: 54 px after a 10 px gap
-BAR_Y = 96.0 + 140.0 + 10.0 + 54.0 + 18.0  # row 3: 6 px bar after an 18 px gap
+SPEED_CY = LEFT_TOP + 70.0                     # row 1: 140 px
+CRUISE_CY = LEFT_TOP + 140.0 + 10.0 + 27.0     # row 2: 54 px after a 10 px gap
+BAR_Y = LEFT_TOP + 140.0 + 10.0 + 54.0 + 18.0  # row 3: 6 px bar after an 18 px gap
 BAR_H = 6.0
 TICK_Y = BAR_Y + BAR_H + 6.0               # tick labels: 16 px row, 6 px below the bar
 PILL_Y = TICK_Y + 16.0 + 14.0              # row 4: 13 px pills after a 14 px gap
 PILL_H, PILL_GAP = 13.0, 10.0
 GAUGE_MAX = 200.0
 
-# speed-camera module: left 486, width 152, the same two rows
+# speed-camera module: left 486, top 40 (LEFT_TOP), width 152, the same two rows
 CAM_CX = 486.0 + 76.0
 SIGN_R, SIGN_RING_W = 61.0, 11.0
 INFO_RING: Color = (37, 99, 235, 255)      # #2563EB, a facility or traffic-information sign
@@ -75,23 +80,23 @@ CAUTION_FILL: Color = (255, 196, 0, 255)   # the warning triangle's yellow
 SIGN_INK: Color = (10, 10, 12, 255)        # pictograms
 SIGNAL_LAMPS: tuple[Color, Color, Color] = ((239, 48, 84, 255), (250, 204, 21, 255), (34, 197, 94, 255))
 TRI_HALF_W, TRI_TOP, TRI_BOTTOM = 76.0, -72.0, 60.0   # the warning triangle around the sign's centre
-CAPTION_CY = 96.0 + 140.0 + 10.0 + 54.0 + 21.0         # under the distance, on the speed bar's row
+CAPTION_CY = LEFT_TOP + 140.0 + 10.0 + 54.0 + 21.0     # under the distance, on the speed bar's row
 CAPTION_SIZE = 22.0
 
 CLOCK_CY = 26.0 + 21.0
 
-# music: right 90, width 360, centred on the stage's middle
+# music: right 90, top 22, width 360 (v13.2 centred it on the stage's middle)
 MUSIC_CX = DESIGN_W - 90.0 - 180.0
 MUSIC_W = 360.0
 COVER = 214.0
 TITLE_SIZE, ARTIST_SIZE = 40.0, 28.0
 MUSIC_H = COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15
-COVER_Y = DESIGN_H * 0.5 - MUSIC_H * 0.5
+COVER_Y = 22.0
 TITLE_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 * 0.5
 ARTIST_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15 * 0.5
 
 BSD_W = 320.0
-ENGAGE_H = 76.0
+ENGAGE_H = 132.0         # v14 (v13.2: 76)
 CURTAIN_H = 80.0
 PULSE_S = 1.3
 BSD_FADE_S = 0.24
@@ -99,6 +104,7 @@ ENGAGE_FADE_S = 0.32
 SIGN_FADE_S = 0.2
 MAX_DT_S = 0.25          # one frame's step: real time at the HUD's 5-30 FPS, bounded across a stall
 SIGNAL_HOLD_S = 0.7      # bridges the gaps of a flashing turn-signal input
+LANE_CHANGE_HOLD_S = 0.3  # bridges a dropped frame between laneChangeStarting and laneChangeFinishing
 CURTAIN_LOOP_RATE = 0.82  # ambient curtain loops a second
 LANE_EFFECT_AMBIENT = 0
 LANE_EFFECT_SHOOTING_STAR = 1
@@ -153,7 +159,7 @@ class SafetySign:
   icon: "camera", "signal" (a horizontal traffic light), "signal_v" (a vertical one), "bump", "!" or ""."""
   kind: int
   style: str
-  distance_m: int
+  distance_m: int | None           # None: no distance to show (the car's own navigation)
   limit: int | None = None
   label: str = ""
   icon: str = ""
@@ -165,6 +171,9 @@ LIMIT_SIGNS: dict[int, str] = {
   0: "신호·과속", 1: "과속단속", 2: "구간단속 시작", 3: "구간단속 끝", 4: "구간단속 중", 7: "이동식 단속",
   8: "박스형 단속", 75: "후면 단속", 76: "후면 신호·과속",
 }
+# A camera the car's own navigation flags (carState, see safety_sign_ahead): no SDI code or distance, just the limit.
+CAR_NAVI_CAMERA = 1000
+CAR_NAVI_CAPTION = "과속단속"
 _ACCIDENT = ("caution", "사고다발", "!", "")
 # the other kinds, as the Navdy HUD drew them: (style, label, icon, caption). Kinds not here have no sign.
 SIGNS: dict[int, tuple[str, str, str, str]] = {
@@ -226,6 +235,9 @@ def safety_sign(state: ClusterUiState, is_metric: bool = True) -> SafetySign | N
   with no sign (an IC, a bridge, a school zone's end), or for a camera kind without its limit. The design shows no
   sign for a plain road limit."""
   kind, distance = state.safety_sign_type, state.safety_sign_distance_m
+  if kind == CAR_NAVI_CAMERA:
+    limit = to_display(state.safety_sign_limit_kph, is_metric)
+    return None if limit is None else SafetySign(kind, "limit", None, limit, caption=CAR_NAVI_CAPTION)
   if kind is None or kind < 0 or distance is None or distance <= 0:
     return None
   distance = int(distance)
@@ -375,10 +387,18 @@ def signal_side(state: ClusterUiState) -> str | None:
   return None
 
 
+def lane_change_side(state: ClusterUiState) -> str | None:
+  """The side openpilot is steering the car to: its lane change under way (modelV2 laneChangeStarting/Finishing). A
+  turn signal alone, or one waiting for its lane change (preLaneChange), is not one."""
+  if state.lane_change in ("left", "right") and state.lane_change_phase == "changing":
+    return state.lane_change
+  return None
+
+
 @dataclass(frozen=True, slots=True)
 class Layout3View:
   t: float                         # monotonic seconds, for the marquee and the pulse
-  lane_side: str | None            # where the curtain runs
+  lane_side: str | None            # where the curtain (or star) runs: openpilot's lane change under way, else None
   lane_phase: float
   collision: bool                  # signalling into an occupied blind spot
   pulse: float
@@ -391,15 +411,18 @@ class Layout3View:
   star_travel: float = 0.0         # the shooting star's head, px from the centre
   star_sweep: float = 0.0          # how far the head moved since the last frame (the tail covers it too)
   sparks: tuple[tuple[float, float, float, float], ...] = field(default=())   # (x, y, radius, life)
+  signal_side: str | None = None   # the side signalled to (a turn signal or the lane change), for the collision bar
 
 
 class Layout3Animator:
-  """Frame-to-frame state: the curtain loop, the held signal side and the CSS-style fades."""
+  """Frame-to-frame state: the curtain loop, the held lane change and signal sides and the CSS-style fades."""
 
   def __init__(self, seed: int | None = None) -> None:
     self._last: float | None = None
-    self._side: str | None = None
+    self._side: str | None = None          # the effect's: openpilot's lane change
     self._side_seen = -1e9
+    self._signal: str | None = None        # the collision's: a turn signal or the lane change
+    self._signal_seen = -1e9
     self._phase = 0.0
     self._effect = LANE_EFFECT_AMBIENT
     self._sweep = 0.0
@@ -425,18 +448,24 @@ class Layout3Animator:
       self._effect = effect
       self._phase = 0.0
       self._sparks.clear()
-    side = signal_side(state)
+    side = lane_change_side(state)
     if side is not None:
       if side != self._side:
         self._phase = 0.0
         self._sparks.clear()
       self._side = side
       self._side_seen = now
-    elif self._side is not None and now - self._side_seen > SIGNAL_HOLD_S:
+    elif self._side is not None and now - self._side_seen > LANE_CHANGE_HOLD_S:
       self._side = None
       self._phase = 0.0
-    left_col = self._side == "left" and bool(state.left_blindspot)
-    right_col = self._side == "right" and bool(state.right_blindspot)
+    signal = signal_side(state)
+    if signal is not None:
+      self._signal = signal
+      self._signal_seen = now
+    elif self._signal is not None and now - self._signal_seen > SIGNAL_HOLD_S:
+      self._signal = None
+    left_col = self._signal == "left" and bool(state.left_blindspot)
+    right_col = self._signal == "right" and bool(state.right_blindspot)
 
     star = effect == LANE_EFFECT_SHOOTING_STAR
     self._sweep = 0.0
@@ -462,7 +491,7 @@ class Layout3Animator:
     return Layout3View(now, self._side, self._phase, left_col or right_col, pulse,
                        self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha,
                        lane_effect=effect, star_travel=star_travel(self._phase), star_sweep=self._sweep,
-                       sparks=tuple((sp.x, sp.y, sp.size, sp.life) for sp in self._sparks))
+                       sparks=tuple((sp.x, sp.y, sp.size, sp.life) for sp in self._sparks), signal_side=self._signal)
 
   def _step_star(self, previous: float, dt: float) -> None:
     """Move the sparks and shed new ones along the stretch the head swept this frame, each already aged by the part
@@ -517,9 +546,11 @@ COLLISION_LINEAR = ((0.0, rgba(239, 68, 68, 0.92)), (0.36, rgba(239, 68, 68, 0.4
                     (1.0, rgba(239, 68, 68, 0.0)))
 COLLISION_RADIAL = ((0.0, rgba(239, 68, 68, 0.74)), (1.0, rgba(239, 68, 68, 0.0)))
 COLLISION_RADII = (300.0, 360.0)
-ENGAGE_RADIAL = ((0.0, rgba(116, 255, 108, 0.24)), (0.48, rgba(124, 255, 107, 0.10)), (1.0, rgba(116, 255, 108, 0.0)))
-ENGAGE_RADII = (DESIGN_W * 0.9, 72.0)
-ENGAGE_LINEAR = ((0.0, rgba(116, 255, 108, 0.16)), (0.52, rgba(124, 255, 107, 0.04)), (1.0, rgba(124, 255, 107, 0.0)))
+ENGAGE_RADIAL = ((0.0, rgba(116, 255, 108, 0.28)), (0.42, rgba(116, 255, 108, 0.22)), (0.68, rgba(124, 255, 107, 0.10)),
+                 (1.0, rgba(116, 255, 108, 0.0)))
+ENGAGE_RADII = (DESIGN_W * 0.9, 126.0)
+ENGAGE_LINEAR = ((0.0, rgba(116, 255, 108, 0.19)), (0.42, rgba(116, 255, 108, 0.15)), (0.72, rgba(124, 255, 107, 0.04)),
+                 (1.0, rgba(124, 255, 107, 0.0)))
 ENGAGE_LINE = ((0.04, rgba(116, 255, 108, 0.0)), (0.30, rgba(116, 255, 108, 0.85)), (0.50, rgba(124, 255, 107, 0.95)),
                (0.70, rgba(116, 255, 108, 0.85)), (0.96, rgba(116, 255, 108, 0.0)))
 
@@ -582,18 +613,33 @@ def _int_attr(obj, name: str, default: int = 0) -> int:
     return default
 
 
-def safety_sign_ahead(carrot_man, safety_factor: float = 1.0) -> tuple[int | None, int | None, int | None]:
-  """(carrot SDI type, distance m, posted limit km/h) of the speed camera carrotMan is slowing for, else Nones.
+def _float_attr(obj, name: str) -> float:
+  try:
+    value = float(getattr(obj, name))
+  except Exception:
+    return 0.0
+  return value if math.isfinite(value) else 0.0
 
-  carrotMan's xSpdLimit is the target, the posted limit times AutoNaviSpeedSafetyFactor; this gives the sign's value
-  back. Speed bumps (type 22) are a set speed, not a limit. Section enforcement in progress (type 4) gives the distance
-  left."""
-  if carrot_man is None:
-    return None, None, None
-  limit = _int_attr(carrot_man, "xSpdLimit")
-  distance = _int_attr(carrot_man, "xSpdDist")
-  kind = _int_attr(carrot_man, "xSpdType", -1)
-  if limit <= 0 or distance <= 0 or kind < 0 or kind == SPEED_BUMP_SDI_TYPE:
-    return None, None, None
-  factor = safety_factor if 0.5 <= safety_factor <= 1.5 else 1.0
-  return kind, distance, int(round(limit / factor))
+
+def safety_sign_ahead(carrot_man, safety_factor: float = 1.0,
+                      car_state=None) -> tuple[int | None, int | None, int | None]:
+  """(carrot SDI type, distance m, posted limit km/h) of the speed camera Carrot is slowing for, else Nones.
+
+  First the navigation app's camera (carrotMan's xSpd*): xSpdLimit is the target, the posted limit times
+  AutoNaviSpeedSafetyFactor; this gives the sign's value back. Speed bumps (type 22) are a set speed, not a limit.
+  Section enforcement in progress (type 4) gives the distance left.
+  Else, as carrot_serv does, the car's own navigation (Hyundai/Kia: carState.speedLimit while the head unit flags a
+  camera, which is when carState.speedLimitDistance runs): CAR_NAVI_CAMERA with no distance, since that distance is
+  only carrot's estimate (the limit times 6 m, counting down and starting over) and would jump back."""
+  if carrot_man is not None:
+    limit = _int_attr(carrot_man, "xSpdLimit")
+    distance = _int_attr(carrot_man, "xSpdDist")
+    kind = _int_attr(carrot_man, "xSpdType", -1)
+    if limit > 0 and distance > 0 and kind >= 0 and kind != SPEED_BUMP_SDI_TYPE:
+      factor = safety_factor if 0.5 <= safety_factor <= 1.5 else 1.0
+      return kind, distance, int(round(limit / factor))
+  if car_state is not None:
+    limit_kph = _float_attr(car_state, "speedLimit")
+    if 0.0 < limit_kph < 255.0 and _float_attr(car_state, "speedLimitDistance") > 0.0:
+      return CAR_NAVI_CAMERA, None, int(round(limit_kph))
+  return None, None, None

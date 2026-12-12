@@ -32,6 +32,10 @@ def base_state(**changes):
   return replace(ClusterSimulator().update(SimulatorInput(), 0.05), **quiet)
 
 
+LEFT = {"lane_change": "left", "lane_change_phase": "changing", "left_signal": True}    # openpilot changing lanes
+RIGHT = {"lane_change": "right", "lane_change_phase": "changing", "right_signal": True}
+
+
 def run(animator, state, seconds, fps, start=100.0):
   """Frames at fps for seconds; returns the views."""
   views = []
@@ -105,14 +109,14 @@ def test_star_travel_and_tail_follow_the_design():
 
 def test_ambient_stays_the_default():
   animator = L3.Layout3Animator(seed=1)
-  views = run(animator, base_state(left_signal=True), 0.5, 10)
+  views = run(animator, base_state(**LEFT), 0.5, 10)
   assert all(v.lane_effect == L3.LANE_EFFECT_AMBIENT and v.sparks == () and v.star_sweep == 0.0 for v in views)
   assert views[-1].lane_phase == pytest.approx(0.5 * L3.CURTAIN_LOOP_RATE)
 
 
 def test_shooting_star_loops_at_its_own_rate_on_the_signalled_side():
   animator = L3.Layout3Animator(seed=1)
-  views = run(animator, base_state(right_signal=True, lane_change_effect=STAR), 0.5, 10)
+  views = run(animator, base_state(**RIGHT, lane_change_effect=STAR), 0.5, 10)
   last = views[-1]
   assert last.lane_effect == STAR and last.lane_side == "right"
   assert last.lane_phase == pytest.approx(0.5 * L3.STAR_LOOP_RATE)
@@ -123,7 +127,7 @@ def test_shooting_star_loops_at_its_own_rate_on_the_signalled_side():
 
 def test_at_10_fps_the_tail_covers_the_sweep_and_sparks_trail_instead_of_clumping():
   animator = L3.Layout3Animator(seed=3)
-  views = run(animator, base_state(left_signal=True, lane_change_effect=STAR), 0.3, 10)
+  views = run(animator, base_state(**LEFT, lane_change_effect=STAR), 0.3, 10)
   second = views[1]       # 0.1 s in: the head has jumped ~190 px from the centre
   assert second.star_sweep == pytest.approx(L3.star_travel(0.1 * L3.STAR_LOOP_RATE))
   assert second.star_sweep > 150.0
@@ -136,7 +140,7 @@ def test_sparks_come_at_the_same_rate_whatever_the_frame_rate():
   counts = {}
   for fps in (10, 30, 60):
     animator = L3.Layout3Animator(seed=7)
-    views = run(animator, base_state(left_signal=True, lane_change_effect=STAR), 2.0, fps)
+    views = run(animator, base_state(**LEFT, lane_change_effect=STAR), 2.0, fps)
     counts[fps] = sum(len(v.sparks) for v in views) / len(views)
   assert counts[10] == pytest.approx(counts[60], rel=0.35), counts
   assert counts[30] == pytest.approx(counts[60], rel=0.35), counts
@@ -145,7 +149,7 @@ def test_sparks_come_at_the_same_rate_whatever_the_frame_rate():
 
 def test_a_new_loop_starts_from_the_centre():
   animator = L3.Layout3Animator(seed=1)
-  views = run(animator, base_state(left_signal=True, lane_change_effect=STAR), 1.2, 10)
+  views = run(animator, base_state(**LEFT, lane_change_effect=STAR), 1.2, 10)
   wrapped = [v for prev, v in zip(views, views[1:], strict=False) if v.lane_phase < prev.lane_phase]
   assert wrapped, "it loops"
   assert all(v.star_sweep == pytest.approx(v.star_travel) for v in wrapped), "the sweep starts at the centre"
@@ -153,24 +157,38 @@ def test_a_new_loop_starts_from_the_centre():
 
 def test_collision_side_change_and_effect_change_reset_the_star():
   animator = L3.Layout3Animator(seed=1)
-  state = base_state(left_signal=True, lane_change_effect=STAR)
+  state = base_state(**LEFT, lane_change_effect=STAR)
   views = run(animator, state, 0.4, 10)
   assert views[-1].sparks
   collision = animator.update(replace(state, left_blindspot=True), 100.5)
   assert collision.collision and collision.sparks == (), "signalling into a blind spot: the red bar only"
   run(animator, state, 0.3, 10, start=100.6)
-  flipped = animator.update(replace(state, left_signal=False, right_signal=True), 101.0)
+  flipped = animator.update(replace(state, **RIGHT, left_signal=False), 101.0)
   assert flipped.lane_side == "right" and flipped.lane_phase == pytest.approx(0.1 * L3.STAR_LOOP_RATE)
   assert all(x >= MID for x, *_ in flipped.sparks), "the left side's sparks went with it"
   ambient = animator.update(replace(state, lane_change_effect=0), 101.1)
   assert ambient.lane_effect == 0 and ambient.sparks == ()
   assert ambient.lane_phase == pytest.approx(0.1 * L3.CURTAIN_LOOP_RATE), "a switched effect starts its loop over"
-  off = run(animator, replace(state, left_signal=False, lane_change_effect=STAR), 1.0, 10, start=101.2)[-1]
+  off = run(animator, replace(state, lane_change=None, lane_change_phase="idle", left_signal=False), 1.0, 10,
+            start=101.2)[-1]
   assert off.lane_side is None and off.sparks == ()
 
 
+@pytest.mark.parametrize("effect", [L3.LANE_EFFECT_AMBIENT, STAR])
+def test_a_turn_signal_alone_shows_no_effect(effect):
+  """Only openpilot's own lane change runs the effect: not a turn signal, nor one waiting for its lane change."""
+  animator = L3.Layout3Animator(seed=1)
+  for state in (base_state(left_signal=True, lane_change_effect=effect),
+                base_state(left_signal=True, lane_change="left", lane_change_phase="preparing", lane_change_effect=effect)):
+    views = run(animator, state, 1.0, 10)
+    assert all(v.lane_side is None and v.lane_phase == 0.0 and v.sparks == () and v.star_sweep == 0.0
+               for v in views), state.lane_change_phase
+  started = run(animator, base_state(**LEFT, lane_change_effect=effect), 0.3, 10, start=101.0)[-1]
+  assert started.lane_side == "left" and started.lane_phase > 0.0
+
+
 def test_the_same_seed_gives_the_same_sparks():
-  state = base_state(left_signal=True, lane_change_effect=STAR)
+  state = base_state(**LEFT, lane_change_effect=STAR)
   a = run(L3.Layout3Animator(seed=5), state, 0.6, 10)[-1].sparks
   b = run(L3.Layout3Animator(seed=5), state, 0.6, 10)[-1].sparks
   assert a and a == b
@@ -188,7 +206,7 @@ def renderer_class():
 
 @pytest.mark.skipif(os.environ.get("CLUSTER_RENDER_TESTS") != "1", reason="needs a GL window; set CLUSTER_RENDER_TESTS=1")
 def test_layout3_draws_the_shooting_star_in_its_half(renderer_class):
-  """Real raylib frames at 10 FPS: the star's head, tail and sparks show on the signalled side's top edge only."""
+  """Real raylib frames at 10 FPS: the star's head, tail and sparks show on the lane change side's top edge only."""
   import io
   from PIL import Image
   renderer = renderer_class(display_mode=3)
@@ -206,7 +224,7 @@ def test_layout3_draws_the_shooting_star_in_its_half(renderer_class):
                if sum(abs(a - b) for a, b in zip(image.getpixel((x, y)), bg, strict=True)) > threshold)
   try:
     renderer.open(hidden=True)
-    state = base_state(left_signal=True, lane_change_effect=STAR)
+    state = base_state(**LEFT, lane_change_effect=STAR)
     frame(state)
     for _ in range(3):
       image = frame(state)
@@ -216,10 +234,13 @@ def test_layout3_draws_the_shooting_star_in_its_half(renderer_class):
     assert lit(image, (head, 0, int(MID), 6)) > 100, "the tail runs back towards the centre"
     # the right half, around the clock that straddles the centre (y 38-70, x up to ~1005)
     assert lit(image, (int(MID) + 4, 0, 1920, 30)) + lit(image, (1020, 0, 1920, 80)) == 0, "nothing on the right"
-    assert lit(image, (head + 40, 8, int(MID), 60), step=1, threshold=60) > 3, "sparks under the tail"
-    assert lit(image, (0, 0, head - 40, 110)) == 0, "nothing ahead of the head"
+    assert lit(image, (head + 40, 8, 900, 60), step=1, threshold=60) > 3, "sparks under the tail"
+    assert lit(image, (0, 0, head - 40, 50)) == 0, "nothing ahead of the head (above the lifted speed)"
     ambient = frame(replace(state, lane_change_effect=0))
     assert lit(ambient, (0, 0, 900, 70), step=4) > lit(image, (0, 0, 900, 70), step=4), "0 is the ambient curtain"
+    for _ in range(5):   # past the lane change's hold
+      signal_only = frame(replace(state, lane_change=None, lane_change_phase="idle"))
+    assert lit(signal_only, (0, 0, 900, 40), step=2) == 0, "a turn signal alone draws no star"
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()

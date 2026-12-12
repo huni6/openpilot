@@ -284,7 +284,7 @@ class Layout3DrawMixin:
       edge = 0.0 if left else L3.DESIGN_W
       angles = (-90.0, 90.0) if left else (90.0, 270.0)
       cy = L3.PANEL_H * 0.5
-      if view.collision and view.lane_side == side:
+      if view.collision and view.signal_side == side:
         self._l3_radial(edge, cy, *L3.COLLISION_RADII, L3.COLLISION_RADIAL, *angles, opacity)
         self._l3_linear(x, 0.0, L3.BSD_W, L3.PANEL_H, L3.COLLISION_LINEAR, horizontal=True, reverse=not left,
                         alpha=opacity)
@@ -345,6 +345,11 @@ class Layout3DrawMixin:
       self._l3_caution(sign, cx, cy, a)
     else:
       self._l3_round_sign(sign, cx, cy, a)
+    if sign.distance_m is None:
+      # no distance (the car's own navigation): the caption takes the distance's row
+      if sign.caption:
+        self._l3_text(sign.caption, cx, _oy(L3.CRUISE_CY), L3.CAPTION_SIZE, L3.over_bg(L3.TEXT_MUTED, a), "semibold")
+      return
     value, unit = L3.distance_text(sign.distance_m, metric)
     big_w, _ = self._l3_measure(value, 48.0, "semibold_num", -0.025)
     unit_w, _ = self._l3_measure(unit, 34.0, "medium")
@@ -571,16 +576,18 @@ class Layout3DrawMixin:
     return texture
 
   def _l3_curtain(self, state: ClusterUiState, view: L3.Layout3View) -> None:
-    side = view.lane_side
-    if side is None:
-      return
-    left = side == "left"
-    if view.collision:
-      x0 = 0.0 if left else L3.DESIGN_W * 0.5
+    """Along the top of the signalled half: the red bar while signalling into an occupied blind spot (a turn signal
+    is enough), else the lane change effect, only while openpilot's lane change is under way."""
+    if view.collision and view.signal_side is not None:
+      x0 = 0.0 if view.signal_side == "left" else L3.DESIGN_W * 0.5
       body, bar = L3.collision_bar_stops(view.pulse)
       self._l3_linear(x0, 0.0, L3.DESIGN_W * 0.5, 76.0, body, horizontal=False)
       rl.draw_rectangle_rec(rl.Rectangle(x0, 0.0, L3.DESIGN_W * 0.5, 6.0), rl.Color(*bar))
       return
+    side = view.lane_side
+    if side is None:
+      return
+    left = side == "left"
     if view.lane_effect == L3.LANE_EFFECT_SHOOTING_STAR:
       self._l3_shooting_star(view, left)
       return

@@ -1,4 +1,4 @@
-"""HUD layout 3 (ClusterHudDisplayMode 3): the custom cluster v13.2 design, ported from WIP-FR without the alert
+"""HUD layout 3 (ClusterHudDisplayMode 3): the custom cluster v14 design, ported from WIP-FR without the alert
 banner (no comma event in the middle) and drawn in Asta Sans."""
 import os
 import sys
@@ -114,6 +114,54 @@ def test_safety_sign_ahead_reads_carrot_man():
   assert safety_sign_ahead(man(80, 445, 1), 7.0) == (1, 445, 80), "a nonsense factor is ignored"
 
 
+def test_safety_sign_ahead_falls_back_to_the_car_navigation():
+  """Hyundai/Kia: the head unit's camera reaches Carrot only as carState.speedLimit (with the camera flag, which runs
+  carState.speedLimitDistance); carrot_serv slows for it when the navigation app has no camera, so the sign shows it."""
+  def man(limit, dist, kind):
+    return types.SimpleNamespace(xSpdLimit=limit, xSpdDist=dist, xSpdType=kind)
+
+  def car(limit, dist):
+    return types.SimpleNamespace(speedLimit=limit, speedLimitDistance=dist)
+  none = (None, None, None)
+  assert safety_sign_ahead(man(0, 0, -1), 1.05, car(60.0, 342.5)) == (L3.CAR_NAVI_CAMERA, None, 60)
+  assert safety_sign_ahead(None, 1.0, car(80.0, 12.0)) == (L3.CAR_NAVI_CAMERA, None, 80), "without carrotMan too"
+  assert safety_sign_ahead(man(84, 445, 1), 1.05, car(60.0, 300.0)) == (1, 445, 80), "the navigation app's first"
+  assert safety_sign_ahead(man(0, 0, -1), 1.0, car(60.0, 0.0)) == none, "a road limit without the camera flag"
+  assert safety_sign_ahead(man(0, 0, -1), 1.0, car(255.0, 100.0)) == none, "255: no limit"
+  assert safety_sign_ahead(man(0, 0, -1), 1.0, car(float("nan"), 100.0)) == none
+  assert safety_sign_ahead(man(0, 0, -1), 1.0, types.SimpleNamespace()) == none, "a carState without the fields"
+  assert safety_sign_ahead(man(30, 120, 22), 1.0, car(50.0, 200.0)) == (L3.CAR_NAVI_CAMERA, None, 50), \
+    "a bump is no camera, the car's camera still is"
+
+
+def test_live_source_shows_the_car_navigation_camera():
+  """The live source hands carState to the camera lookup, so the EV6's head-unit camera reaches the sign."""
+  import cluster_live
+  source = object.__new__(cluster_live.OpenpilotLiveSource)
+  car = types.SimpleNamespace(speedLimit=60.0, speedLimitDistance=280.0)
+  man = types.SimpleNamespace(xSpdLimit=0, xSpdDist=0, xSpdType=-1)
+  source.sm = types.SimpleNamespace(alive={"carrotMan": True, "carState": True})
+  data = {"carState": car, "carrotMan": man}
+  source._service_data = data.get
+  source._speed_safety_factor = lambda: 1.05
+  state = source._with_safety_sign(base_state())
+  assert (state.safety_sign_type, state.safety_sign_distance_m, state.safety_sign_limit_kph) == \
+    (L3.CAR_NAVI_CAMERA, None, 60)
+  assert L3.safety_sign(state).caption == "과속단속"
+  car.speedLimitDistance = 0.0
+  cleared = source._with_safety_sign(state)
+  assert cleared.safety_sign_type is None and L3.safety_sign(cleared) is None, "the flag off clears it"
+
+
+def test_a_car_navigation_camera_is_a_limit_sign_without_distance():
+  state = sign_state(L3.CAR_NAVI_CAMERA, None, 60, speed_kph=72, display_speed_kph=72)
+  assert L3.safety_sign(state) == L3.SafetySign(L3.CAR_NAVI_CAMERA, "limit", None, 60, caption="과속단속")
+  assert L3.overspeed(state), "the speed turns red above it too"
+  assert L3.safety_sign(sign_state(L3.CAR_NAVI_CAMERA, None, None)) is None, "no limit, no sign"
+  mph = L3.safety_sign(sign_state(L3.CAR_NAVI_CAMERA, None, 97), is_metric=False)
+  assert mph is not None and mph.limit == 60
+
+
 def test_gauge_and_gap_pills():
   assert L3.gauge_fraction(100) == 0.5 and L3.gauge_fraction(260) == 1.0 and L3.gauge_fraction(None) == 0.0
   on = base_state(cruise_display_state="engaged", cruise_kph=100, cruise_gap=3)
@@ -124,10 +172,20 @@ def test_gauge_and_gap_pills():
 
 
 def test_layout_matches_the_design_rhythm():
-  # left group: top 96, rows 140 / 10+54 / 18+6 / 6+16 / 14+13 (design px), centred on the stage's middle
-  assert L3.SPEED_CY == 166.0 and L3.CRUISE_CY == 273.0 and L3.BAR_Y == 318.0 and L3.PILL_Y == 360.0
+  # v14 left group: top 40, rows 140 / 10+54 / 18+6 / 6+16 / 14+13 (design px); its row guides sit at 110 and 217
+  assert L3.SPEED_CY == 110.0 and L3.CRUISE_CY == 217.0 and L3.BAR_Y == 262.0 and L3.PILL_Y == 304.0
+  assert L3.CAPTION_CY == 265.0, "the camera caption on the speed bar's row"
   assert L3.CONTENT_Y == 9.0, "the 462 px design sits in the middle of the 480 px panel"
-  assert abs(L3.COVER_Y + L3.MUSIC_H * 0.5 - L3.DESIGN_H * 0.5) < 1e-6, "music block centred"
+  assert L3.COVER_Y == 22.0 and L3.COVER_Y + L3.MUSIC_H == pytest.approx(334.2), "music block from the top, 22 px"
+  assert L3.ENGAGE_H == 132.0 and L3.ENGAGE_RADII[1] == 126.0, "the taller v14 engaged wash"
+
+
+def test_v14_lifts_the_content_56_px_and_the_music_51_px():
+  """v14 moved the content up out of the steering wheel's shadow: the left group and the sign from top 96 to 40, the
+  music from centred (top ~75) to top 22."""
+  assert L3.LEFT_TOP == 96.0 - 56.0
+  assert L3.PILL_Y + L3.PILL_H == pytest.approx(317.0), "the left group's bottom (the design's ~317)"
+  assert (L3.DESIGN_H - L3.MUSIC_H) * 0.5 - L3.COVER_Y == pytest.approx(52.9, abs=0.05)
 
 
 def test_clock_is_12_hour_kst_without_am_pm():
@@ -161,6 +219,39 @@ def test_collision_pulse_range_and_period():
   assert L3.pulse_alpha(0.3) == pytest.approx(L3.pulse_alpha(1.6))
 
 
+def lane_change_state(side, phase="changing", **changes):
+  return base_state(lane_change=side, lane_change_phase=phase, **changes)
+
+
+def test_the_curtain_runs_only_while_openpilot_changes_lanes():
+  anim = L3.Layout3Animator()
+  t = 0.0
+  for _ in range(10):
+    t += 0.05
+    view = anim.update(base_state(left_signal=True), t)
+  assert view.lane_side is None and view.lane_phase == 0.0, "a turn signal alone runs no curtain"
+  assert view.signal_side == "left", "but it is still the signalled side, for a blind-spot collision"
+  for _ in range(4):
+    t += 0.05
+    view = anim.update(lane_change_state("left", "preparing", left_signal=True), t)
+  assert view.lane_side is None, "waiting for the lane change (preLaneChange) runs none either"
+  for _ in range(10):
+    t += 0.05
+    view = anim.update(lane_change_state("left", left_signal=True), t)
+  assert view.lane_side == "left" and view.lane_phase > 0.3, "openpilot's lane change under way runs it"
+  phase = view.lane_phase
+  t += 0.2
+  view = anim.update(lane_change_state(None, "idle", left_signal=True), t)
+  assert view.lane_side == "left" and view.lane_phase > phase, "a dropped frame does not cut it"
+  t += 0.4
+  view = anim.update(lane_change_state(None, "idle", left_signal=True), t)
+  assert view.lane_side is None and view.lane_phase == 0.0, "it ends with the lane change, the signal still on"
+  view = anim.update(lane_change_state("right", "recentering"), t + 0.05)
+  assert view.lane_side is None, "the cluster's own recentering after it is not one"
+  view = anim.update(lane_change_state("right"), t + 0.1)
+  assert view.lane_side == "right"
+
+
 def test_animator_holds_the_signal_side_through_a_blink_gap():
   anim = L3.Layout3Animator()
   on = base_state(left_signal=True)
@@ -169,18 +260,17 @@ def test_animator_holds_the_signal_side_through_a_blink_gap():
   for _ in range(10):
     t += 0.05
     view = anim.update(on, t)
-  assert view.lane_side == "left" and view.lane_phase > 0.3
-  phase = view.lane_phase
+  assert view.signal_side == "left"
   t += 0.4
   view = anim.update(off, t)
-  assert view.lane_side == "left" and view.lane_phase > phase, "the curtain keeps running through the dark half"
+  assert view.signal_side == "left", "held through the dark half of the blink"
   t += 1.0
   view = anim.update(off, t)
-  assert view.lane_side is None and view.lane_phase == 0.0
+  assert view.signal_side is None
   view = anim.update(base_state(left_signal=True, right_signal=True), t + 0.05)
-  assert view.lane_side is None, "hazards run no curtain"
+  assert view.signal_side is None, "hazards signal no side"
   view = anim.update(base_state(lane_change="right"), t + 0.1)
-  assert view.lane_side == "right"
+  assert view.signal_side == "right"
 
 
 def test_animator_fades_bsd_and_engage_and_pulses_a_collision():
@@ -197,7 +287,8 @@ def test_animator_fades_bsd_and_engage_and_pulses_a_collision():
   assert view.bsd_right == 1.0 and not view.collision
   t += 0.05
   view = anim.update(base_state(right_blindspot=True, right_signal=True), t)
-  assert view.collision and view.bsd_right == pytest.approx(L3.pulse_alpha(t))
+  assert view.collision and view.bsd_right == pytest.approx(L3.pulse_alpha(t)), "a turn signal is enough"
+  assert view.signal_side == "right" and view.lane_side is None
   t += 0.05
   view = anim.update(base_state(right_blindspot=True, left_signal=True), t)
   assert not view.collision, "signalling away from the occupied side"
@@ -236,10 +327,11 @@ def test_animations_keep_real_time_at_the_hud_frame_rate():
   anim.update(base_state(), 0.0)
   view = anim.update(sign_state(1, 300, 80), 0.1)
   assert view.sign_alpha == pytest.approx(0.5)
-  view = anim.update(sign_state(1, 300, 80, left_signal=True), 0.2)
+  changing = {"lane_change": "left", "lane_change_phase": "changing"}
+  view = anim.update(sign_state(1, 300, 80, **changing), 0.2)
   assert view.sign_alpha == 1.0
-  assert anim.update(sign_state(1, 300, 80, left_signal=True), 0.3).lane_phase == pytest.approx(0.164)
-  assert anim.update(sign_state(1, 300, 80, left_signal=True), 5.3).lane_phase == pytest.approx(0.164 + 0.82 * 0.25)
+  assert anim.update(sign_state(1, 300, 80, **changing), 0.3).lane_phase == pytest.approx(0.164)
+  assert anim.update(sign_state(1, 300, 80, **changing), 5.3).lane_phase == pytest.approx(0.164 + 0.82 * 0.25)
 
 
 def test_the_sign_fades_over_the_background_opaque():
@@ -330,7 +422,7 @@ def test_layout3_draws_every_section(renderer_class):
   state = base_state(speed_kph=87, display_speed_kph=87, cruise_kph=100, cruise_display_state="engaged", lfa_active=True,
                      cruise_gap=3, safety_sign_type=1, safety_sign_distance_m=445, safety_sign_limit_kph=80,
                      phone_media=music,
-                     left_signal=True, right_blindspot=True)
+                     lane_change="left", lane_change_phase="changing", left_signal=True, right_blindspot=True)
   renderer = renderer_class(display_mode=3)
   clock = [0.0]
   renderer._l3_now = lambda: clock[0]
@@ -347,12 +439,14 @@ def test_layout3_draws_every_section(renderer_class):
       x0, y0, x1, y1 = box
       return sum(1 for y in range(y0, y1, 2) for x in range(x0, x1, 2)
                  if sum(abs(a - b) for a, b in zip(image.getpixel((x, y)), bg, strict=True)) > 120)
-    assert ink((180, 110, 370, 240)) > 300, "speed digits"
-    red = sum(1 for y in range(110, 240, 2) for x in range(180, 370, 2)
+    assert ink((180, 54, 370, 184)) > 300, "speed digits"
+    red = sum(1 for y in range(84, 184, 2) for x in range(180, 370, 2)
               if (lambda p: p[0] > 200 and p[1] < 140 and p[2] < 150)(image.getpixel((x, y))))
     assert red > 300, "overspeed: the speed is red above the camera's limit"
-    assert ink((500, 110, 625, 240)) > 300, "camera sign"
-    assert ink((1470, 320, 1830, 395)) > 200, "music title and artist"
+    assert ink((500, 84, 625, 184)) > 300, "camera sign"
+    assert ink((1470, 264, 1830, 340)) > 200, "music title and artist"
+    text = sum(1 for y in range(345, 400, 2) for x in range(1470, 1830, 2) if min(image.getpixel((x, y))) > 120)
+    assert text == 0, "no music text below its lifted block (only the green wash)"
     assert image.getpixel((600, 2))[0] > 160, "the white curtain along the top of the left half"
     assert image.getpixel((1400, 2))[0] < 60, "no curtain on the right half"
     r, g, b = image.getpixel((1915, 240))
@@ -360,29 +454,29 @@ def test_layout3_draws_every_section(renderer_class):
     r, g, b = image.getpixel((960, 476))
     assert g > r + 40, ("the green engage wash along the bottom", (r, g, b))
     # a comma event: nothing in the middle of the panel (the only change this branch makes to the design)
-    quiet = replace(state, left_signal=False, right_blindspot=False)
+    quiet = replace(state, lane_change=None, lane_change_phase="idle", left_signal=False, right_blindspot=False)
     for _ in range(20):
       clock[0] += 0.05
       renderer.render_to_png_bytes(quiet)
     event = replace(quiet, event_text="핸들을 잡아주세요", event_detail="조향 보조가 곧 꺼집니다", event_level="critical")
     with_event = Image.open(io.BytesIO(renderer.render_to_png_bytes(event))).convert("RGB")
     without = Image.open(io.BytesIO(renderer.render_to_png_bytes(quiet))).convert("RGB")
-    middle = (700, 110, 1300, 400)
+    middle = (700, 110, 1300, 340)   # above the 132 px engaged wash
     assert with_event.crop(middle).tobytes() == without.crop(middle).tobytes(), "no comma event in the middle"
-    lit = sum(1 for y in range(110, 400, 4) for x in range(700, 1300, 4)
+    lit = sum(1 for y in range(110, 340, 4) for x in range(700, 1300, 4)
               if sum(abs(a - b) for a, b in zip(with_event.getpixel((x, y)), bg, strict=True)) > 60)
     assert lit == 0, ("the middle stays background", lit)
     assert renderer._ambient_step_errors_logged == set()
 
-    def frame(kind, limit=None):
-      sign = replace(state, safety_sign_type=kind, safety_sign_distance_m=300, safety_sign_limit_kph=limit,
-                     left_signal=False, right_blindspot=False)
+    def frame(kind, limit=None, distance=300):
+      sign = replace(state, safety_sign_type=kind, safety_sign_distance_m=distance, safety_sign_limit_kph=limit,
+                     lane_change=None, lane_change_phase="idle", left_signal=False, right_blindspot=False)
       for _ in range(8):
         clock[0] += 0.05
         renderer.render_to_png_bytes(sign)
       return Image.open(io.BytesIO(renderer.render_to_png_bytes(sign))).convert("RGB")
 
-    def count(img, test, box=(486, 95, 640, 245)):
+    def count(img, test, box=(486, 39, 640, 189)):
       return sum(1 for y in range(box[1], box[3], 2) for x in range(box[0], box[2], 2) if test(img.getpixel((x, y))))
     yellow = count(frame(22), lambda p: p[0] > 220 and p[1] > 160 and p[2] < 60)
     assert yellow > 400, ("a bump is a yellow warning triangle", yellow)
@@ -390,8 +484,12 @@ def test_layout3_draws_every_section(renderer_class):
     assert blue > 150, ("a tunnel is a blue sign", blue)
     bus = frame(9)
     assert count(bus, lambda p: p[0] > 200 and p[1] < 60) > 150, "a bus lane camera has the red ring"
-    assert count(bus, lambda p: sum(p) < 90, (520, 150, 605, 200)) > 40, "and a dark label inside"
-    assert count(bus, lambda p: sum(p) > 300, (470, 315, 655, 345)) > 30, "the caption under the distance"
+    assert count(bus, lambda p: sum(p) < 90, (520, 94, 605, 144)) > 40, "and a dark label inside"
+    assert count(bus, lambda p: sum(p) > 300, (470, 259, 655, 289)) > 30, "the caption under the distance"
+    car = frame(L3.CAR_NAVI_CAMERA, 60, None)
+    assert count(car, lambda p: p[0] > 200 and p[1] < 60) > 150, "the car navigation's camera: the red ring"
+    assert count(car, lambda p: sum(p) > 300, (470, 205, 655, 240)) > 30, "its caption on the distance's row"
+    assert count(car, lambda p: sum(p) > 300, (470, 259, 655, 289)) == 0, "and nothing under it"
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()
