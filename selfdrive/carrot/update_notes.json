@@ -4,6 +4,13 @@
   "notes": [
     {
       "commits": [
+        "2cf013bd"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)을 고쳤습니다. 1) 앨범 표지를 조금 작게 줄이고 음악 묶음을 살짝 아래로 내렸습니다. 2) 과속카메라 표지 아래의 '과속단속' 같은 글자를 없애고, 디자인처럼 제한속도 표지 바로 아래에 남은 거리(m)만 나옵니다. 차량 순정 내비게이션 카메라도 이제 남은 거리가 나오는데, 차가 거리를 보내지 않아 당근이 감속에 쓰는 추정값(제한속도×6 m에서 줄어들다 다시 시작)이라 실제 거리와 다를 수 있습니다.",
+      "en": "The external HUD's new cluster (display mode 3): 1) the album cover is a little smaller and the music sits a little lower; 2) a speed camera's sign no longer has a caption such as '과속단속' under it, only the remaining distance (m) right under the limit sign, as in the design. Cameras from the car's own navigation now show a distance too; the car sends none, so it is carrot's estimate used for slowing down (counting down from the limit times 6 m and starting over) and can differ from the real distance."
+    },
+    {
+      "commits": [
         "5b85e25c"
       ],
       "ko": "외부 HUD 새 계기판(표시 모드 3)의 차선변경 효과 기본값을 별똥별로 바꿨습니다. 흰 빛 커튼을 원하면 당근웹 설정 › 화면 › 외부 HUD › '외부 HUD 차선변경 효과'를 0으로 바꾸면 됩니다. 이미 0으로 저장해 둔 경우는 그대로 커튼이 나옵니다.",
