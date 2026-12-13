@@ -4,7 +4,8 @@ Ported from leehyuk1108/carrotpilot WIP-FR (2026-12-11, v13.2) without its alert
 event in the middle (modes 2 and 4-6 keep the ambient screen's event line). v14 (2026-12-12) lifts the left group,
 the camera sign and the music up out of the steering wheel's shadow and makes the engaged wash taller (132 px).
 On this branch (2026-12-14) the album cover is smaller (180 px, the design's 214) and sits lower (top 60, the
-design's 22), and a speed camera's sign carries no caption, as the design.
+design's 22), a speed camera's sign carries no caption, as the design, and the engaged wash reaches higher (240 px,
+the design's 132) with the same colours.
 
 Left: the speed, the set speed, a 0-200 speed bar (set-speed headroom, set-speed marker, speed-camera notch) and four
 follow-distance pills. Next to it, while a speed camera is ahead, its sign: the posted limit in a red ring and the
@@ -100,7 +101,7 @@ TITLE_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 * 0.5
 ARTIST_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15 * 0.5
 
 BSD_W = 320.0
-ENGAGE_H = 132.0         # v14 (v13.2: 76)
+ENGAGE_H = 240.0         # this branch (2026-12-14, asked for: v14's 132 hardly showed); the design: v14 132, v13.2 76
 CURTAIN_H = 80.0
 PULSE_S = 1.3
 BSD_FADE_S = 0.24
@@ -554,7 +555,7 @@ COLLISION_RADIAL = ((0.0, rgba(239, 68, 68, 0.74)), (1.0, rgba(239, 68, 68, 0.0)
 COLLISION_RADII = (300.0, 360.0)
 ENGAGE_RADIAL = ((0.0, rgba(116, 255, 108, 0.28)), (0.42, rgba(116, 255, 108, 0.22)), (0.68, rgba(124, 255, 107, 0.10)),
                  (1.0, rgba(116, 255, 108, 0.0)))
-ENGAGE_RADII = (DESIGN_W * 0.9, 126.0)
+ENGAGE_RADII = (DESIGN_W * 0.9, 230.0)   # the design's 126 for 132, stretched with it
 ENGAGE_LINEAR = ((0.0, rgba(116, 255, 108, 0.19)), (0.42, rgba(116, 255, 108, 0.15)), (0.72, rgba(124, 255, 107, 0.04)),
                  (1.0, rgba(124, 255, 107, 0.0)))
 ENGAGE_LINE = ((0.04, rgba(116, 255, 108, 0.0)), (0.30, rgba(116, 255, 108, 0.85)), (0.50, rgba(124, 255, 107, 0.95)),

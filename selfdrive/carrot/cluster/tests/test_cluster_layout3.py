@@ -182,7 +182,8 @@ def test_layout_matches_the_design_rhythm():
   assert L3.CONTENT_Y == 9.0, "the 462 px design sits in the middle of the 480 px panel"
   assert L3.COVER == 180.0 and L3.COVER_Y == 60.0, "this branch: a smaller cover, lower (the design: 214 at 22)"
   assert L3.COVER_Y + L3.MUSIC_H == pytest.approx(338.2), "the music block's bottom"
-  assert L3.ENGAGE_H == 132.0 and L3.ENGAGE_RADII[1] == 126.0, "the taller v14 engaged wash"
+  assert L3.ENGAGE_H == 240.0 and L3.ENGAGE_RADII[1] == 230.0, "this branch's taller engaged wash (the design: 132/126)"
+  assert L3.ENGAGE_RADIAL[0][1][3] == 71 and L3.ENGAGE_LINEAR[0][1][3] == 48, "the design's colours, unchanged"
 
 
 def test_v14_lifts_the_content_56_px():
@@ -474,11 +475,15 @@ def test_layout3_draws_every_section(renderer_class):
     event = replace(quiet, event_text="핸들을 잡아주세요", event_detail="조향 보조가 곧 꺼집니다", event_level="critical")
     with_event = Image.open(io.BytesIO(renderer.render_to_png_bytes(event))).convert("RGB")
     without = Image.open(io.BytesIO(renderer.render_to_png_bytes(quiet))).convert("RGB")
-    middle = (700, 110, 1300, 340)   # above the 132 px engaged wash
+    middle = (700, 110, 1300, 340)
     assert with_event.crop(middle).tobytes() == without.crop(middle).tobytes(), "no comma event in the middle"
-    lit = sum(1 for y in range(110, 340, 4) for x in range(700, 1300, 4)
-              if sum(abs(a - b) for a, b in zip(with_event.getpixel((x, y)), bg, strict=True)) > 60)
+
+    def lit_up(p):   # off the background, and not the 240 px engaged wash's green
+      return sum(abs(a - b) for a, b in zip(p, bg, strict=True)) > 60 and not p[1] > 1.3 * max(p[0], p[2])
+    lit = sum(1 for y in range(110, 340, 4) for x in range(700, 1300, 4) if lit_up(with_event.getpixel((x, y))))
     assert lit == 0, ("the middle stays background", lit)
+    green = without.getpixel((960, 340))
+    assert green[1] > 1.3 * max(green[0], green[2]) and green[1] > 40, ("the engaged wash reaches above the music's bottom", green)
     assert renderer._ambient_step_errors_logged == set()
 
     def frame(kind, limit=None, distance=300):
