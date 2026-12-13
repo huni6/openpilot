@@ -97,6 +97,14 @@ CLUSTER_LANE_CHANGE_EFFECT_PARAM = "ClusterHudLaneChangeEffect"
 CLUSTER_LANE_CHANGE_EFFECT_AMBIENT = 0
 CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR = 1
 CLUSTER_LANE_CHANGE_EFFECT_DEFAULT = CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR
+# ClusterHudLaneChangeEffectTrigger: when display mode 3 runs that effect (asked for, 2026-12-14). 0 while a turn
+# signal is on (white), 1 only while openpilot's lane change is under way (white; the default, as since 2026-12-12),
+# 2 both: white for a turn signal, green once openpilot's lane change is under way.
+CLUSTER_LANE_CHANGE_TRIGGER_PARAM = "ClusterHudLaneChangeEffectTrigger"
+CLUSTER_LANE_CHANGE_TRIGGER_SIGNAL = 0
+CLUSTER_LANE_CHANGE_TRIGGER_LANE_CHANGE = 1
+CLUSTER_LANE_CHANGE_TRIGGER_BOTH = 2
+CLUSTER_LANE_CHANGE_TRIGGER_DEFAULT = CLUSTER_LANE_CHANGE_TRIGGER_LANE_CHANGE
 CLUSTER_RADAR_INFO_NONE = 0
 CLUSTER_RADAR_INFO_VEHICLE_SPEED = 1
 CLUSTER_RADAR_INFO_VEHICLE_SPEED_DISTANCE = 2
@@ -346,19 +354,30 @@ def normalize_cluster_display_mode(value: object) -> int:
     return CLUSTER_DISPLAY_MODE_DEFAULT
 
 
-def normalize_cluster_lane_change_effect(value: object) -> int:
-    """ClusterHudLaneChangeEffect as 0 (ambient) or 1 (shooting star); anything else is the default, 1."""
+def _normalize_choice(value: object, choices: tuple[int, ...], default: int) -> int:
+    """An int Param read (int, str or bytes) as one of choices; anything else (None, a bool, junk) is default."""
     if isinstance(value, bytes):
         value = value.decode("utf-8", "ignore")
     if isinstance(value, bool):
-        return CLUSTER_LANE_CHANGE_EFFECT_DEFAULT
+        return default
     try:
-        effect = int(str(value).strip()) if isinstance(value, str) else int(value)
+        choice = int(str(value).strip()) if isinstance(value, str) else int(value)
     except (TypeError, ValueError):
-        return CLUSTER_LANE_CHANGE_EFFECT_DEFAULT
-    if effect in (CLUSTER_LANE_CHANGE_EFFECT_AMBIENT, CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR):
-        return effect
-    return CLUSTER_LANE_CHANGE_EFFECT_DEFAULT
+        return default
+    return choice if choice in choices else default
+
+
+def normalize_cluster_lane_change_effect(value: object) -> int:
+    """ClusterHudLaneChangeEffect as 0 (ambient) or 1 (shooting star); anything else is the default, 1."""
+    return _normalize_choice(value, (CLUSTER_LANE_CHANGE_EFFECT_AMBIENT, CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR),
+                             CLUSTER_LANE_CHANGE_EFFECT_DEFAULT)
+
+
+def normalize_cluster_lane_change_trigger(value: object) -> int:
+    """ClusterHudLaneChangeEffectTrigger as 0 (turn signal), 1 (openpilot's lane change) or 2 (both, coloured apart);
+    anything else is the default, 1."""
+    return _normalize_choice(value, (CLUSTER_LANE_CHANGE_TRIGGER_SIGNAL, CLUSTER_LANE_CHANGE_TRIGGER_LANE_CHANGE,
+                                     CLUSTER_LANE_CHANGE_TRIGGER_BOTH), CLUSTER_LANE_CHANGE_TRIGGER_DEFAULT)
 
 
 def cluster_display_shows_events(mode: int) -> bool:

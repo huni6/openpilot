@@ -1,5 +1,7 @@
 """ClusterHudLaneChangeEffect: what layout 3 (display mode 3) draws on the signalled side. 0 the ambient curtain,
-1 the design's shooting star (a glowing head with a tail and sparks along the top edge)."""
+1 the design's shooting star (a glowing head with a tail and sparks along the top edge).
+ClusterHudLaneChangeEffectTrigger: when. 0 a turn signal, 1 openpilot's lane change (the default), 2 both, a turn
+signal white and openpilot's lane change green."""
 import json
 import os
 import sys
@@ -15,12 +17,14 @@ if str(BUNDLE) not in sys.path:
 
 import cluster_layout3 as L3
 from cluster_config import (CLUSTER_LANE_CHANGE_EFFECT_PARAM, CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR,
-                            normalize_cluster_lane_change_effect)
+                            CLUSTER_LANE_CHANGE_TRIGGER_PARAM, normalize_cluster_lane_change_effect,
+                            normalize_cluster_lane_change_trigger)
 from cluster_models import SimulatorInput
 from cluster_simulator import ClusterSimulator
 
 STAR = CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR
 MID = L3.DESIGN_W * 0.5
+WHITE, GREEN = L3.LANE_CHANGE, L3.LANE_CHANGE_AUTO
 
 
 def base_state(**changes):
@@ -33,6 +37,8 @@ def base_state(**changes):
 
 
 LEFT = {"lane_change": "left", "lane_change_phase": "changing", "left_signal": True}    # openpilot changing lanes
+WAITING = {"lane_change": "left", "lane_change_phase": "preparing", "left_signal": True}  # its signal, not yet moving
+SIGNAL = {"left_signal": True}                                                            # the driver's signal
 RIGHT = {"lane_change": "right", "lane_change_phase": "changing", "right_signal": True}
 
 
@@ -72,27 +78,100 @@ def test_live_source_reads_the_setting_once_a_second(monkeypatch):
   reads = []
 
   class FakeParams:
-    value = 0
+    values = {CLUSTER_LANE_CHANGE_EFFECT_PARAM: 0, CLUSTER_LANE_CHANGE_TRIGGER_PARAM: 2}
 
     def get_int(self, key):
       reads.append(key)
-      return self.value
+      value = self.values[key]
+      if isinstance(value, Exception):
+        raise value
+      return value
   source.params = FakeParams()
   clock = [50.0]
   monkeypatch.setattr(cluster_live.time, "monotonic", lambda: clock[0])
   state = base_state()
-  assert state.lane_change_effect == 1, "the shooting star by default"
-  assert source._with_lane_change_effect(state).lane_change_effect == 0
-  source.params.value = 1
+  assert (state.lane_change_effect, state.lane_change_trigger) == (1, 1), "the star, on openpilot's lane change"
+  read = source._with_lane_change_effect(state)
+  assert (read.lane_change_effect, read.lane_change_trigger) == (0, 2)
+  source.params.values = {CLUSTER_LANE_CHANGE_EFFECT_PARAM: 1, CLUSTER_LANE_CHANGE_TRIGGER_PARAM: 1}
   clock[0] += 0.5
   assert source._with_lane_change_effect(state).lane_change_effect == 0, "cached for a second"
   clock[0] += 0.6
-  assert source._with_lane_change_effect(state) is state, "back to the star, the state is passed through"
-  assert reads == [CLUSTER_LANE_CHANGE_EFFECT_PARAM] * 2
+  assert source._with_lane_change_effect(state) is state, "back to the defaults, the state is passed through"
+  assert reads == [CLUSTER_LANE_CHANGE_EFFECT_PARAM, CLUSTER_LANE_CHANGE_TRIGGER_PARAM] * 2
+  source.params.values = {CLUSTER_LANE_CHANGE_EFFECT_PARAM: 0, CLUSTER_LANE_CHANGE_TRIGGER_PARAM: KeyError("unknown")}
+  clock[0] += 1.0
+  read = source._with_lane_change_effect(state)
+  assert (read.lane_change_effect, read.lane_change_trigger) == (0, 1), "a params build without the new key: its default"
   source.params = None
   source._lane_change_effect_cache = None
-  assert source._with_lane_change_effect(replace(state, lane_change_effect=0)).lane_change_effect == 1, \
-    "no Params (a Mac run, or a params build without the key): the default, the star"
+  read = source._with_lane_change_effect(replace(state, lane_change_effect=0, lane_change_trigger=2))
+  assert (read.lane_change_effect, read.lane_change_trigger) == (1, 1), \
+    "no Params (a Mac run, or a params build without the keys): the defaults"
+
+
+def test_the_trigger_setting_normalizes_to_signal_lane_change_or_both():
+  assert (L3.LANE_TRIGGER_SIGNAL, L3.LANE_TRIGGER_LANE_CHANGE, L3.LANE_TRIGGER_BOTH) == (0, 1, 2)
+  for raw, expected in ((None, 1), (0, 0), (1, 1), (2, 2), ("0", 0), (b"2", 2), (" 2 ", 2), (3, 1), (-1, 1), ("x", 1),
+                        (True, 1), (False, 1)):
+    assert normalize_cluster_lane_change_trigger(raw) == expected, raw
+
+
+def test_the_trigger_setting_is_registered_right_under_the_effect():
+  keys = (ROOT / "common" / "params_keys.h").read_text()
+  assert '{"ClusterHudLaneChangeEffectTrigger", {PERSISTENT, INT, "1"}},' in keys, "openpilot's lane change by default"
+  catalog = json.loads((ROOT / "selfdrive" / "carrot_settings.json").read_text())
+  entry = next(p for p in catalog["params"] if p["name"] == CLUSTER_LANE_CHANGE_TRIGGER_PARAM)
+  assert (entry["min"], entry["max"], entry["default"]) == (0, 2, 1)
+  assert entry["title"].endswith("(1)") and entry["etitle"].endswith("(1)") and entry["ctitle"].endswith("(1)")
+  for key in ("descr", "edescr", "cdescr"):
+    assert all(f"\n{v}: " in entry[key] for v in (0, 1, 2)), key
+  assert "깜빡이" in entry["descr"] and "초록" in entry["descr"] and "green" in entry["edescr"]
+  effect = next(p for p in catalog["params"] if p["name"] == CLUSTER_LANE_CHANGE_EFFECT_PARAM)
+  assert entry["title"].removesuffix("(1)") in effect["descr"], "the look's setting points to the timing's"
+  sections = [s for c in catalog["menu"] for g in c["groups"] for s in g.get("groups", []) if s.get("id") == "HUD_BASIC"]
+  params = sections[0]["params"]
+  assert params.index(CLUSTER_LANE_CHANGE_TRIGGER_PARAM) == params.index(CLUSTER_LANE_CHANGE_EFFECT_PARAM) + 1
+
+
+@pytest.mark.parametrize("effect", [L3.LANE_EFFECT_AMBIENT, STAR])
+def test_trigger_0_runs_the_effect_white_on_a_turn_signal(effect):
+  for case in (SIGNAL, WAITING, LEFT):
+    views = run(L3.Layout3Animator(seed=1), base_state(**case, lane_change_effect=effect, lane_change_trigger=0), 0.5, 10)
+    assert all(v.lane_side == "left" and v.lane_color == WHITE for v in views), case
+    assert views[-1].lane_phase > 0.0
+  animator = L3.Layout3Animator(seed=1)
+  run(animator, base_state(**SIGNAL, lane_change_trigger=0), 0.5, 10)
+  gap = run(animator, base_state(lane_change_trigger=0), 0.5, 10, start=100.6)
+  assert all(v.lane_side == "left" for v in gap), "a blink's dark half (up to 0.7 s) keeps it running"
+  off = run(animator, base_state(lane_change_trigger=0), 0.5, 10, start=101.2)[-1]
+  assert off.lane_side is None and off.sparks == ()
+
+
+def test_trigger_2_is_white_on_a_signal_and_turns_green_while_openpilot_changes_lanes():
+  animator = L3.Layout3Animator(seed=1)
+  signal = run(animator, base_state(**WAITING, lane_change_effect=STAR, lane_change_trigger=2), 0.5, 10)
+  assert all(v.lane_side == "left" and v.lane_color == WHITE for v in signal), "its signal, not yet moving: white"
+  phase = signal[-1].lane_phase
+  moving = run(animator, base_state(**LEFT, lane_change_effect=STAR, lane_change_trigger=2), 0.5, 10, start=100.6)
+  assert moving[0].lane_side == "left" and moving[0].lane_phase == pytest.approx(phase + 0.1 * L3.STAR_LOOP_RATE), \
+    "the same star keeps flying, only its colour changes"
+  assert moving[0].lane_color not in (WHITE, GREEN), "it blends over a quarter second"
+  assert moving[-1].lane_color == GREEN
+  after = run(animator, base_state(**SIGNAL, lane_change_effect=STAR, lane_change_trigger=2), 0.7, 10, start=101.2)
+  assert after[-1].lane_side == "left" and after[-1].lane_color == WHITE, "the signal still on after it: white again"
+  off = run(animator, base_state(lane_change_effect=STAR, lane_change_trigger=2), 1.0, 10, start=102.0)[-1]
+  assert off.lane_side is None and off.sparks == ()
+  fresh = run(L3.Layout3Animator(seed=1), base_state(**LEFT, lane_change_trigger=2), 0.0, 10)[0]
+  assert fresh.lane_color == GREEN, "a lane change seen first starts green"
+
+
+def test_trigger_1_and_unknown_values_keep_the_lane_change_only():
+  for trigger in (1, 7):
+    animator = L3.Layout3Animator(seed=1)
+    assert run(animator, base_state(**SIGNAL, lane_change_trigger=trigger), 0.5, 10)[-1].lane_side is None
+    moving = run(animator, base_state(**LEFT, lane_change_trigger=trigger), 0.5, 10, start=101.0)[-1]
+    assert moving.lane_side == "left" and moving.lane_color == WHITE, trigger
 
 
 def test_star_travel_and_tail_follow_the_design():
@@ -246,6 +325,17 @@ def test_layout3_draws_the_shooting_star_in_its_half(renderer_class):
     for _ in range(5):   # past the lane change's hold
       signal_only = frame(replace(state, lane_change=None, lane_change_phase="idle"))
     assert lit(signal_only, (0, 0, 900, 40), step=2) == 0, "a turn signal alone draws no star"
+    # ClusterHudLaneChangeEffectTrigger 2: the signal alone white, openpilot's lane change green
+    for _ in range(4):
+      white = frame(replace(state, lane_change=None, lane_change_phase="idle", lane_change_trigger=2))
+    for _ in range(4):
+      green = frame(replace(state, lane_change_trigger=2))
+
+    def star_pixels(image):   # the lit pixels along the top edge of the left half
+      return [p for p in (image.getpixel((x, 3)) for x in range(0, int(MID), 2)) if sum(p) > 200]
+    white_px, green_px = star_pixels(white), star_pixels(green)
+    assert white_px and all(abs(p[0] - p[1]) < 40 for p in white_px), "a signal alone: a white star"
+    assert green_px and sum(1 for p in green_px if p[1] > p[0] + 60) > len(green_px) // 3, "a lane change: green"
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()

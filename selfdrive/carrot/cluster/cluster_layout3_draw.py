@@ -577,7 +577,7 @@ class Layout3DrawMixin:
 
   def _l3_curtain(self, state: ClusterUiState, view: L3.Layout3View) -> None:
     """Along the top of the signalled half: the red bar while signalling into an occupied blind spot (a turn signal
-    is enough), else the lane change effect, only while openpilot's lane change is under way."""
+    is enough), else the lane change effect when ClusterHudLaneChangeEffectTrigger runs it, in view.lane_color."""
     if view.collision and view.signal_side is not None:
       x0 = 0.0 if view.signal_side == "left" else L3.DESIGN_W * 0.5
       body, bar = L3.collision_bar_stops(view.pulse)
@@ -596,7 +596,7 @@ class Layout3DrawMixin:
       return
     mid = L3.DESIGN_W * 0.5
     x0 = mid - length if left else mid
-    body, edge = L3.curtain_stops(L3.LANE_CHANGE, alpha)
+    body, edge = L3.curtain_stops(view.lane_color, alpha)
     # while it grows, its leading tip feathers in over min(35%, 90 px); the centre end stays solid
     feather = length * min(0.35, 90.0 / length) if length < 956.0 else 0.0
     tip = x0 if left else x0 + length
@@ -619,7 +619,7 @@ class Layout3DrawMixin:
     lo, hi = (0.0, mid) if left else (mid, L3.DESIGN_W)
     out = -1.0 if left else 1.0
     head = mid + out * view.star_travel
-    color = L3.LANE_CHANGE
+    color = view.lane_color
 
     tail = L3.STAR_TAIL + view.star_sweep
     stops = L3.star_tail_stops(color, tail)

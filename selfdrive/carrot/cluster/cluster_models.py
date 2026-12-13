@@ -250,6 +250,9 @@ class ClusterUiState:
     safety_sign_limit_kph: int | None = None
     # ClusterHudLaneChangeEffect for layout 3: 0 the ambient curtain, 1 the shooting star (the default)
     lane_change_effect: int = 1
+    # ClusterHudLaneChangeEffectTrigger for layout 3: 0 a turn signal, 1 openpilot's lane change (the default), 2 both
+    # (a turn signal white, openpilot's lane change green)
+    lane_change_trigger: int = 1
     debug_ui_visible: bool = False
     center_clock_text: str | None = None
     planned_speed_kph: float | None = None
