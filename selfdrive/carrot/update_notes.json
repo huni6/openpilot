@@ -4,6 +4,13 @@
   "notes": [
     {
       "commits": [
+        "8b355a83"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 인게이지 때 아래쪽 초록 빛이 잘 안 보여서, 색은 그대로 두고 빛이 퍼지는 높이를 132에서 240픽셀로 넓혔습니다. 이제 차간 막대와 음악 글자 뒤까지 은은하게 올라옵니다.",
+      "en": "The external HUD's new cluster (display mode 3): the green glow along the bottom while engaged was hard to notice, so it now reaches 240 px up instead of 132, in the same colours, rising softly behind the follow-distance pills and the music text."
+    },
+    {
+      "commits": [
         "2cf013bd"
       ],
       "ko": "외부 HUD 새 계기판(표시 모드 3)을 고쳤습니다. 1) 앨범 표지를 조금 작게 줄이고 음악 묶음을 살짝 아래로 내렸습니다. 2) 과속카메라 표지 아래의 '과속단속' 같은 글자를 없애고, 디자인처럼 제한속도 표지 바로 아래에 남은 거리(m)만 나옵니다. 차량 순정 내비게이션 카메라도 이제 남은 거리가 나오는데, 차가 거리를 보내지 않아 당근이 감속에 쓰는 추정값(제한속도×6 m에서 줄어들다 다시 시작)이라 실제 거리와 다를 수 있습니다.",
