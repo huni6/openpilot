@@ -4,6 +4,13 @@
   "notes": [
     {
       "commits": [
+        "4661d876"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)의 차선변경 효과가 언제 나올지 고를 수 있습니다. 당근웹 설정 › 화면 › 외부 HUD › '외부 HUD 차선변경 효과 시점': 0 깜빡이 점멸시(깜빡이를 켜 두는 동안, 흰색), 1 차선변경시(콤마가 자동으로 차선을 넘어가는 동안만, 흰색, 기본), 2 둘 다(깜빡이만 켜면 흰색, 콤마가 넘어가기 시작하면 초록색). 바꾸면 1초 안에 적용됩니다. 업데이트 뒤 처음 켤 때 설정을 다시 빌드하므로 그 전에는 1로 동작합니다.",
+      "en": "You can now pick when the external HUD's new cluster (display mode 3) shows its lane change effect: Carrot Web Settings > Display > External HUD > 'External HUD Lane Change Effect Timing': 0 turn signal (while it is on, white), 1 lane change (only while openpilot is changing lanes, white, the default), 2 both (white for a turn signal alone, green once openpilot starts changing lanes). A change applies within a second. Until the params are rebuilt after the update it behaves as 1."
+    },
+    {
+      "commits": [
         "8b355a83"
       ],
       "ko": "외부 HUD 새 계기판(표시 모드 3)에서 인게이지 때 아래쪽 초록 빛이 잘 안 보여서, 색은 그대로 두고 빛이 퍼지는 높이를 132에서 240픽셀로 넓혔습니다. 이제 차간 막대와 음악 글자 뒤까지 은은하게 올라옵니다.",
