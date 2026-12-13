@@ -3,13 +3,15 @@
 Ported from leehyuk1108/carrotpilot WIP-FR (2026-12-11, v13.2) without its alert banner: this screen shows no comma
 event in the middle (modes 2 and 4-6 keep the ambient screen's event line). v14 (2026-12-12) lifts the left group,
 the camera sign and the music up out of the steering wheel's shadow and makes the engaged wash taller (132 px).
+On this branch (2026-12-14) the album cover is smaller (180 px, the design's 214) and sits lower (top 60, the
+design's 22), and a speed camera's sign carries no caption, as the design.
 
 Left: the speed, the set speed, a 0-200 speed bar (set-speed headroom, set-speed marker, speed-camera notch) and four
-follow-distance pills. Next to it, while a speed camera is ahead, its sign: the posted limit in a red ring, the
-distance to it under it and what it is under that. The speed turns red above the limit. (This branch's carrotMan
-has no display-only sign fields, so the sign comes from the camera carrot slows for: the navigation app's, xSpd*, else
-the car's own navigation's, carState.speedLimit, shown without a distance. The other kinds' drawings are kept for
-when it does.)
+follow-distance pills. Next to it, while a speed camera is ahead, its sign: the posted limit in a red ring and the
+distance to it under it. The speed turns red above the limit. (This branch's carrotMan has no display-only sign
+fields, so the sign comes from the camera carrot slows for: the navigation app's, xSpd*, else the car's own
+navigation's, carState.speedLimit with carrot's estimated speedLimitDistance. The other kinds' drawings, with what
+they are under the distance, are kept for when it does.)
 A 12-hour clock at the top, the phone's music (cover, title, artist) on the right. Openpilot engaged lights a green
 wash along the bottom, a blind spot an orange "horizon" wash on its side, and openpilot's lane change (not a turn
 signal alone) an "ambient" curtain along the top half on its side, white. Signalling into an occupied blind spot (a
@@ -85,13 +87,15 @@ CAPTION_SIZE = 22.0
 
 CLOCK_CY = 26.0 + 21.0
 
-# music: right 90, top 22, width 360 (v13.2 centred it on the stage's middle)
+# music: right 90, width 360. The design (v14) has a 214 px cover at top 22 (v13.2 centred it on the stage's middle);
+# this branch shrinks the cover to 180 and lowers it to top 60 (asked for, 2026-12-14): the cover's centre moves
+# down 21 px, the title and artist 4 px.
 MUSIC_CX = DESIGN_W - 90.0 - 180.0
 MUSIC_W = 360.0
-COVER = 214.0
+COVER = 180.0
 TITLE_SIZE, ARTIST_SIZE = 40.0, 28.0
 MUSIC_H = COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15
-COVER_Y = 22.0
+COVER_Y = 60.0
 TITLE_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 * 0.5
 ARTIST_CY = COVER_Y + COVER + 14.0 + TITLE_SIZE * 1.15 + 6.0 + ARTIST_SIZE * 1.15 * 0.5
 
@@ -159,21 +163,22 @@ class SafetySign:
   icon: "camera", "signal" (a horizontal traffic light), "signal_v" (a vertical one), "bump", "!" or ""."""
   kind: int
   style: str
-  distance_m: int | None           # None: no distance to show (the car's own navigation)
+  distance_m: int | None           # None: no distance to show
   limit: int | None = None
   label: str = ""
   icon: str = ""
   caption: str = ""
 
 
-# Carrot/TMAP SDI codes (carrot_serv's sdi map) -> (caption under the limit sign). The cameras and section enforcement.
+# Carrot/TMAP SDI codes (carrot_serv's sdi map) -> what they are. The cameras and section enforcement: their sign is the
+# limit and the distance, no caption (as the design); the name only captions a camera without its limit.
 LIMIT_SIGNS: dict[int, str] = {
   0: "신호·과속", 1: "과속단속", 2: "구간단속 시작", 3: "구간단속 끝", 4: "구간단속 중", 7: "이동식 단속",
   8: "박스형 단속", 75: "후면 단속", 76: "후면 신호·과속",
 }
-# A camera the car's own navigation flags (carState, see safety_sign_ahead): no SDI code or distance, just the limit.
+# A camera the car's own navigation flags (carState, see safety_sign_ahead): no SDI code, the limit and carrot's
+# estimated distance.
 CAR_NAVI_CAMERA = 1000
-CAR_NAVI_CAPTION = "과속단속"
 _ACCIDENT = ("caution", "사고다발", "!", "")
 # the other kinds, as the Navdy HUD drew them: (style, label, icon, caption). Kinds not here have no sign.
 SIGNS: dict[int, tuple[str, str, str, str]] = {
@@ -237,7 +242,8 @@ def safety_sign(state: ClusterUiState, is_metric: bool = True) -> SafetySign | N
   kind, distance = state.safety_sign_type, state.safety_sign_distance_m
   if kind == CAR_NAVI_CAMERA:
     limit = to_display(state.safety_sign_limit_kph, is_metric)
-    return None if limit is None else SafetySign(kind, "limit", None, limit, caption=CAR_NAVI_CAPTION)
+    shown = int(distance) if distance is not None and distance > 0 else None
+    return None if limit is None else SafetySign(kind, "limit", shown, limit)
   if kind is None or kind < 0 or distance is None or distance <= 0:
     return None
   distance = int(distance)
@@ -245,7 +251,7 @@ def safety_sign(state: ClusterUiState, is_metric: bool = True) -> SafetySign | N
     limit = to_display(state.safety_sign_limit_kph, is_metric)
     if limit is None:
       return SafetySign(kind, "enforce", distance, icon="camera", caption=LIMIT_SIGNS[kind])
-    return SafetySign(kind, "limit", distance, limit, caption=LIMIT_SIGNS[kind])
+    return SafetySign(kind, "limit", distance, limit)
   spec = SIGNS.get(kind)
   if spec is None:
     return None
@@ -629,8 +635,9 @@ def safety_sign_ahead(carrot_man, safety_factor: float = 1.0,
   AutoNaviSpeedSafetyFactor; this gives the sign's value back. Speed bumps (type 22) are a set speed, not a limit.
   Section enforcement in progress (type 4) gives the distance left.
   Else, as carrot_serv does, the car's own navigation (Hyundai/Kia: carState.speedLimit while the head unit flags a
-  camera, which is when carState.speedLimitDistance runs): CAR_NAVI_CAMERA with no distance, since that distance is
-  only carrot's estimate (the limit times 6 m, counting down and starting over) and would jump back."""
+  camera, which is when carState.speedLimitDistance runs): CAR_NAVI_CAMERA with that distance. The car sends no
+  distance; it is carrot's estimate (the limit times 6 m, counting down, starting over while the flag stays on), the
+  one carrot_serv slows for, shown because the design always has one (asked for, 2026-12-14)."""
   if carrot_man is not None:
     limit = _int_attr(carrot_man, "xSpdLimit")
     distance = _int_attr(carrot_man, "xSpdDist")
@@ -640,6 +647,7 @@ def safety_sign_ahead(carrot_man, safety_factor: float = 1.0,
       return kind, distance, int(round(limit / factor))
   if car_state is not None:
     limit_kph = _float_attr(car_state, "speedLimit")
-    if 0.0 < limit_kph < 255.0 and _float_attr(car_state, "speedLimitDistance") > 0.0:
-      return CAR_NAVI_CAMERA, None, int(round(limit_kph))
+    distance_m = _float_attr(car_state, "speedLimitDistance")
+    if 0.0 < limit_kph < 255.0 and distance_m > 0.0:
+      return CAR_NAVI_CAMERA, max(1, int(round(distance_m))), int(round(limit_kph))
   return None, None, None

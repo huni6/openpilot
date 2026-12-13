@@ -346,7 +346,7 @@ class Layout3DrawMixin:
     else:
       self._l3_round_sign(sign, cx, cy, a)
     if sign.distance_m is None:
-      # no distance (the car's own navigation): the caption takes the distance's row
+      # no distance: a caption takes the distance's row
       if sign.caption:
         self._l3_text(sign.caption, cx, _oy(L3.CRUISE_CY), L3.CAPTION_SIZE, L3.over_bg(L3.TEXT_MUTED, a), "semibold")
       return

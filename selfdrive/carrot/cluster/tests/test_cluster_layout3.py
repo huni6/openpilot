@@ -42,7 +42,7 @@ def sign_state(kind, distance=445, limit=None, **changes):
 def test_a_speed_camera_shows_its_limit():
   assert L3.safety_sign(base_state(speed_limit_kph=60)) is None, "a road limit alone draws no sign (as the design)"
   state = sign_state(1, 445, 80, speed_kph=87, display_speed_kph=87)
-  assert L3.safety_sign(state) == L3.SafetySign(1, "limit", 445, 80, caption="과속단속")
+  assert L3.safety_sign(state) == L3.SafetySign(1, "limit", 445, 80), "the limit and the distance, no caption (design)"
   assert L3.overspeed(state)
   assert not L3.overspeed(replace(state, display_speed_kph=80.4, speed_kph=80.4))
   assert L3.safety_sign(replace(state, safety_sign_distance_m=0)) is None
@@ -55,8 +55,8 @@ def test_a_speed_camera_shows_its_limit():
 
 def test_each_kind_gets_its_own_sign_like_the_navdy():
   section = L3.safety_sign(sign_state(4, 3240, 100))
-  assert (section.style, section.limit, section.distance_m, section.caption) == ("limit", 100, 3240, "구간단속 중")
-  assert L3.safety_sign(sign_state(0, 200, 60)).caption == "신호·과속"
+  assert (section.style, section.limit, section.distance_m, section.caption) == ("limit", 100, 3240, "")
+  assert L3.safety_sign(sign_state(0, 200, 60)).caption == "", "a camera's sign has no caption, as the design"
   bus = L3.safety_sign(sign_state(9, 210))
   assert (bus.style, bus.label, bus.icon, bus.caption, bus.limit) == ("enforce", "BUS", "camera", "버스전용차로", None)
   assert L3.safety_sign(sign_state(6, 150)).icon == "signal"
@@ -123,14 +123,16 @@ def test_safety_sign_ahead_falls_back_to_the_car_navigation():
   def car(limit, dist):
     return types.SimpleNamespace(speedLimit=limit, speedLimitDistance=dist)
   none = (None, None, None)
-  assert safety_sign_ahead(man(0, 0, -1), 1.05, car(60.0, 342.5)) == (L3.CAR_NAVI_CAMERA, None, 60)
-  assert safety_sign_ahead(None, 1.0, car(80.0, 12.0)) == (L3.CAR_NAVI_CAMERA, None, 80), "without carrotMan too"
+  assert safety_sign_ahead(man(0, 0, -1), 1.05, car(60.0, 342.6)) == (L3.CAR_NAVI_CAMERA, 343, 60), \
+    "carrot's estimated distance"
+  assert safety_sign_ahead(None, 1.0, car(80.0, 12.0)) == (L3.CAR_NAVI_CAMERA, 12, 80), "without carrotMan too"
+  assert safety_sign_ahead(None, 1.0, car(80.0, 0.3)) == (L3.CAR_NAVI_CAMERA, 1, 80), "never rounds to no distance"
   assert safety_sign_ahead(man(84, 445, 1), 1.05, car(60.0, 300.0)) == (1, 445, 80), "the navigation app's first"
   assert safety_sign_ahead(man(0, 0, -1), 1.0, car(60.0, 0.0)) == none, "a road limit without the camera flag"
   assert safety_sign_ahead(man(0, 0, -1), 1.0, car(255.0, 100.0)) == none, "255: no limit"
   assert safety_sign_ahead(man(0, 0, -1), 1.0, car(float("nan"), 100.0)) == none
   assert safety_sign_ahead(man(0, 0, -1), 1.0, types.SimpleNamespace()) == none, "a carState without the fields"
-  assert safety_sign_ahead(man(30, 120, 22), 1.0, car(50.0, 200.0)) == (L3.CAR_NAVI_CAMERA, None, 50), \
+  assert safety_sign_ahead(man(30, 120, 22), 1.0, car(50.0, 200.0)) == (L3.CAR_NAVI_CAMERA, 200, 50), \
     "a bump is no camera, the car's camera still is"
 
 
@@ -146,16 +148,18 @@ def test_live_source_shows_the_car_navigation_camera():
   source._speed_safety_factor = lambda: 1.05
   state = source._with_safety_sign(base_state())
   assert (state.safety_sign_type, state.safety_sign_distance_m, state.safety_sign_limit_kph) == \
-    (L3.CAR_NAVI_CAMERA, None, 60)
-  assert L3.safety_sign(state).caption == "과속단속"
+    (L3.CAR_NAVI_CAMERA, 280, 60)
+  assert L3.safety_sign(state) == L3.SafetySign(L3.CAR_NAVI_CAMERA, "limit", 280, 60)
   car.speedLimitDistance = 0.0
   cleared = source._with_safety_sign(state)
   assert cleared.safety_sign_type is None and L3.safety_sign(cleared) is None, "the flag off clears it"
 
 
-def test_a_car_navigation_camera_is_a_limit_sign_without_distance():
-  state = sign_state(L3.CAR_NAVI_CAMERA, None, 60, speed_kph=72, display_speed_kph=72)
-  assert L3.safety_sign(state) == L3.SafetySign(L3.CAR_NAVI_CAMERA, "limit", None, 60, caption="과속단속")
+def test_a_car_navigation_camera_shows_the_limit_and_carrots_distance():
+  state = sign_state(L3.CAR_NAVI_CAMERA, 360, 60, speed_kph=72, display_speed_kph=72)
+  assert L3.safety_sign(state) == L3.SafetySign(L3.CAR_NAVI_CAMERA, "limit", 360, 60), "no caption, as the design"
+  assert L3.safety_sign(sign_state(L3.CAR_NAVI_CAMERA, None, 60)) == \
+    L3.SafetySign(L3.CAR_NAVI_CAMERA, "limit", None, 60), "without a distance: the sign alone"
   assert L3.overspeed(state), "the speed turns red above it too"
   assert L3.safety_sign(sign_state(L3.CAR_NAVI_CAMERA, None, None)) is None, "no limit, no sign"
   mph = L3.safety_sign(sign_state(L3.CAR_NAVI_CAMERA, None, 97), is_metric=False)
@@ -176,16 +180,25 @@ def test_layout_matches_the_design_rhythm():
   assert L3.SPEED_CY == 110.0 and L3.CRUISE_CY == 217.0 and L3.BAR_Y == 262.0 and L3.PILL_Y == 304.0
   assert L3.CAPTION_CY == 265.0, "the camera caption on the speed bar's row"
   assert L3.CONTENT_Y == 9.0, "the 462 px design sits in the middle of the 480 px panel"
-  assert L3.COVER_Y == 22.0 and L3.COVER_Y + L3.MUSIC_H == pytest.approx(334.2), "music block from the top, 22 px"
+  assert L3.COVER == 180.0 and L3.COVER_Y == 60.0, "this branch: a smaller cover, lower (the design: 214 at 22)"
+  assert L3.COVER_Y + L3.MUSIC_H == pytest.approx(338.2), "the music block's bottom"
   assert L3.ENGAGE_H == 132.0 and L3.ENGAGE_RADII[1] == 126.0, "the taller v14 engaged wash"
 
 
-def test_v14_lifts_the_content_56_px_and_the_music_51_px():
-  """v14 moved the content up out of the steering wheel's shadow: the left group and the sign from top 96 to 40, the
-  music from centred (top ~75) to top 22."""
+def test_v14_lifts_the_content_56_px():
+  """v14 moved the content up out of the steering wheel's shadow: the left group and the sign from top 96 to 40."""
   assert L3.LEFT_TOP == 96.0 - 56.0
   assert L3.PILL_Y + L3.PILL_H == pytest.approx(317.0), "the left group's bottom (the design's ~317)"
-  assert (L3.DESIGN_H - L3.MUSIC_H) * 0.5 - L3.COVER_Y == pytest.approx(52.9, abs=0.05)
+
+
+def test_the_smaller_cover_sits_lower_and_the_text_barely_moves():
+  """Asked for on this branch (2026-12-14): the cover 214 -> 180 px and lower. Against the design's v14 (214 px at top
+  22) the cover's centre is 21 px lower and the title and artist 4 px lower."""
+  design_cover_cy, design_title_cy, design_artist_cy = 22.0 + 107.0, 22.0 + 214.0 + 14.0 + 23.0, 318.1
+  assert L3.COVER_Y + L3.COVER * 0.5 - design_cover_cy == pytest.approx(21.0)
+  assert L3.TITLE_CY - design_title_cy == pytest.approx(4.0)
+  assert L3.ARTIST_CY - design_artist_cy == pytest.approx(4.0)
+  assert L3.COVER < L3.MUSIC_W, "the title and artist keep their 360 px"
 
 
 def test_clock_is_12_hour_kst_without_am_pm():
@@ -306,7 +319,7 @@ def test_animator_fades_bsd_and_engage_and_pulses_a_collision():
 def test_animator_fades_the_sign_out_with_its_last_value():
   anim = L3.Layout3Animator()
   cam = sign_state(1, 120, 80)
-  shown = L3.SafetySign(1, "limit", 120, 80, caption="과속단속")
+  shown = L3.SafetySign(1, "limit", 120, 80)
   t = 0.0
   for _ in range(6):
     t += 0.05
@@ -446,7 +459,7 @@ def test_layout3_draws_every_section(renderer_class):
     assert ink((500, 84, 625, 184)) > 300, "camera sign"
     assert ink((1470, 264, 1830, 340)) > 200, "music title and artist"
     text = sum(1 for y in range(345, 400, 2) for x in range(1470, 1830, 2) if min(image.getpixel((x, y))) > 120)
-    assert text == 0, "no music text below its lifted block (only the green wash)"
+    assert text == 0, "no music text below its block (only the green wash)"
     assert image.getpixel((600, 2))[0] > 160, "the white curtain along the top of the left half"
     assert image.getpixel((1400, 2))[0] < 60, "no curtain on the right half"
     r, g, b = image.getpixel((1915, 240))
@@ -486,10 +499,13 @@ def test_layout3_draws_every_section(renderer_class):
     assert count(bus, lambda p: p[0] > 200 and p[1] < 60) > 150, "a bus lane camera has the red ring"
     assert count(bus, lambda p: sum(p) < 90, (520, 94, 605, 144)) > 40, "and a dark label inside"
     assert count(bus, lambda p: sum(p) > 300, (470, 259, 655, 289)) > 30, "the caption under the distance"
-    car = frame(L3.CAR_NAVI_CAMERA, 60, None)
+    cam = frame(1, 80, 445)
+    assert count(cam, lambda p: sum(p) > 300, (470, 205, 655, 240)) > 30, "a speed camera: the distance under the sign"
+    assert count(cam, lambda p: sum(p) > 300, (470, 259, 655, 289)) == 0, "and no caption under it (as the design)"
+    car = frame(L3.CAR_NAVI_CAMERA, 60, 360)
     assert count(car, lambda p: p[0] > 200 and p[1] < 60) > 150, "the car navigation's camera: the red ring"
-    assert count(car, lambda p: sum(p) > 300, (470, 205, 655, 240)) > 30, "its caption on the distance's row"
-    assert count(car, lambda p: sum(p) > 300, (470, 259, 655, 289)) == 0, "and nothing under it"
+    assert count(car, lambda p: sum(p) > 300, (470, 205, 655, 240)) > 30, "carrot's distance under it"
+    assert count(car, lambda p: sum(p) > 300, (470, 259, 655, 289)) == 0, "and no caption"
     assert renderer._ambient_step_errors_logged == set()
   finally:
     renderer.close()
