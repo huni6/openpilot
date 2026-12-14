@@ -11,8 +11,9 @@ Left: the speed, the set speed, a 0-200 speed bar (set-speed headroom, set-speed
 follow-distance pills. Next to it, while a speed camera is ahead, its sign: the posted limit in a red ring and the
 distance to it under it. The speed turns red above the limit. (This branch's carrotMan has no display-only sign
 fields, so the sign comes from the camera carrot slows for: the navigation app's, xSpd*, else the car's own
-navigation's, carState.speedLimit with carrot's estimated speedLimitDistance. The other kinds' drawings, with what
-they are under the distance, are kept for when it does.)
+navigation's, carState.speedLimit, with the real distance carState.naviCameraDistance once the head unit's road
+ahead names it, else no distance. The other kinds' drawings, with what they are under the distance, are kept for
+when it does.)
 A 12-hour clock at the top, the phone's music (cover, title, artist) on the right. Openpilot engaged lights a green
 wash along the bottom, a blind spot an orange "horizon" wash on its side, and openpilot's lane change (not a turn
 signal alone) an "ambient" curtain along the top half on its side, white. Signalling into an occupied blind spot (a
@@ -185,8 +186,8 @@ LIMIT_SIGNS: dict[int, str] = {
   0: "신호·과속", 1: "과속단속", 2: "구간단속 시작", 3: "구간단속 끝", 4: "구간단속 중", 7: "이동식 단속",
   8: "박스형 단속", 75: "후면 단속", 76: "후면 신호·과속",
 }
-# A camera the car's own navigation flags (carState, see safety_sign_ahead): no SDI code, the limit and carrot's
-# estimated distance.
+# A camera the car's own navigation flags (carState, see safety_sign_ahead): no SDI code, the limit and, once the
+# head unit's road ahead names it, the real distance.
 CAR_NAVI_CAMERA = 1000
 _ACCIDENT = ("caution", "사고다발", "!", "")
 # the other kinds, as the Navdy HUD drew them: (style, label, icon, caption). Kinds not here have no sign.
@@ -663,9 +664,11 @@ def safety_sign_ahead(carrot_man, safety_factor: float = 1.0,
   AutoNaviSpeedSafetyFactor; this gives the sign's value back. Speed bumps (type 22) are a set speed, not a limit.
   Section enforcement in progress (type 4) gives the distance left.
   Else, as carrot_serv does, the car's own navigation (Hyundai/Kia: carState.speedLimit while the head unit flags a
-  camera, which is when carState.speedLimitDistance runs): CAR_NAVI_CAMERA with that distance. The car sends no
-  distance; it is carrot's estimate (the limit times 6 m, counting down, starting over while the flag stays on), the
-  one carrot_serv slows for, shown because the design always has one (asked for, 2026-12-14)."""
+  camera, which is when carState.speedLimitDistance runs): CAR_NAVI_CAMERA. Its distance is carState.naviCameraDistance,
+  the real one from the head unit's road ahead (CAN-FD 0x4BE, opendbc hyundai/navi_camera.py), or None while that has
+  not named the camera: speedLimitDistance is only carrot's virtual distance for slowing down (the limit times 6 m,
+  starting over while the flag stays on), and a driver took it for the real one (2026-12-14). A matched camera keeps
+  its sign while the accelerator resets speedLimitDistance."""
   if carrot_man is not None:
     limit = _int_attr(carrot_man, "xSpdLimit")
     distance = _int_attr(carrot_man, "xSpdDist")
@@ -675,7 +678,7 @@ def safety_sign_ahead(carrot_man, safety_factor: float = 1.0,
       return kind, distance, int(round(limit / factor))
   if car_state is not None:
     limit_kph = _float_attr(car_state, "speedLimit")
-    distance_m = _float_attr(car_state, "speedLimitDistance")
-    if 0.0 < limit_kph < 255.0 and distance_m > 0.0:
-      return CAR_NAVI_CAMERA, max(1, int(round(distance_m))), int(round(limit_kph))
+    real_m = _float_attr(car_state, "naviCameraDistance")
+    if 0.0 < limit_kph < 255.0 and (real_m > 0.0 or _float_attr(car_state, "speedLimitDistance") > 0.0):
+      return CAR_NAVI_CAMERA, max(1, int(round(real_m))) if real_m > 0.0 else None, int(round(limit_kph))
   return None, None, None

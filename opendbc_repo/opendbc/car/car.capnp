@@ -260,6 +260,7 @@ struct CarState {
   leftRearLatDist @79 :Float32; # rear-left corner radar lateral distance
   rightRearLatDist @80 :Float32; # rear-right corner radar lateral distance
   trailerConnected @81 :Bool; # trailer connection state after disconnect debounce
+  naviCameraDistance @82 :Float32; # display only: m to the camera the stock navigation (Hyundai/Kia CAN-FD 0x4BE) warns of, 0 unknown
 
   struct Tpms {
     fl @0 :Float32;
