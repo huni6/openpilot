@@ -8,7 +8,8 @@ from opendbc.can import CANDefine, CANParser
 from opendbc.car import Bus, create_button_events, structs, DT_CTRL
 from opendbc.car.common.conversions import Conversions as CV
 from opendbc.car.hyundai.hyundaicanfd import CanBus
-from opendbc.car.hyundai.navi_camera import NaviCameraDistance, raw_from_bytes
+from opendbc.car.hyundai.navi_camera import (PROFILE_MSG, SEGMENT_MSG, NaviCameraDistance, camera_warning, controlled_access,
+                                             navi_frames, register_navi_messages)
 from opendbc.car.hyundai.values import HyundaiFlags, CAR, DBC, Buttons, CarControllerParams, CAMERA_SCC_CAR, HyundaiExtFlags
 from opendbc.car.interfaces import CarStateBase
 
@@ -475,6 +476,7 @@ class CarState(CarStateBase):
       speed_limit_cam = False
 
     self.update_speed_limit(ret, speed_limit_cam)
+    ret.naviCameraWarning = camera_warning(speed_limit_cam, ret.speedLimit, False)   # display only (the HUD's sign)
 
     if prev_main_buttons == 0 and self.main_buttons[-1] != 0:
       self.main_enabled = not self.main_enabled
@@ -751,10 +753,13 @@ class CarState(CarStateBase):
     # Display only: speedLimitDistance above (carrot's virtual distance) still drives the camera deceleration, and a
     # failure here must never take the car state down with it.
     try:
-      ret.naviCameraDistance = self.navi_camera.update(self.totalDistance, speed_limit_cam, ret.speedLimit,
-                                                       self._navi_frames(cp, "NEW_MSG_4BE"),
-                                                       self._navi_frames(cp, "NEW_MSG_4B9"))
+      on_controlled_access = controlled_access(self.hda_info_4a3["LinkClass"]) if self.hda_info_4a3 is not None else False
+      ret.naviCameraWarning = camera_warning(speed_limit_cam, ret.speedLimit, on_controlled_access)
+      ret.naviCameraDistance = self.navi_camera.update(self.totalDistance, ret.naviCameraWarning, ret.speedLimit,
+                                                       navi_frames(cp, PROFILE_MSG), navi_frames(cp, SEGMENT_MSG),
+                                                       on_controlled_access)
     except Exception as e:
+      ret.naviCameraWarning = False
       ret.naviCameraDistance = 0.0
       if not getattr(self, "_navi_camera_error_logged", False):
         self._navi_camera_error_logged = True
@@ -774,16 +779,6 @@ class CarState(CarStateBase):
 
     return ret
 
-  @staticmethod
-  def _navi_frames(cp, name):
-    """Every frame of an 8-byte BYTE_1..BYTE_8 message this step, as raw little-endian payloads, oldest first."""
-    values = cp.vl_all.get(name)
-    if not values:
-      return []
-    count = len(values.get("BYTE_1", ()))
-    frames = (raw_from_bytes(values, i) for i in range(count))
-    return [raw for raw in frames if raw is not None]
-
   def get_can_parsers_canfd(self, CP):
     msgs = []
     if not (CP.flags & HyundaiFlags.CANFD_ALT_BUTTONS):
@@ -793,11 +788,7 @@ class CarState(CarStateBase):
       ]
 
     pt = CANParser(DBC[CP.carFingerprint][Bus.pt], msgs, CanBus(CP).ECAN)
-    # The stock navigation's road ahead (0x4BE profiles, 0x4B9 route state) for navi_camera: sparse, so registered from
-    # the start rather than by monitor_fingerprint's capture window, and optional (NaN: never a timeout or a fault).
-    for name in ("NEW_MSG_4B9", "NEW_MSG_4BE"):
-      if name in pt.dbc.name_to_msg and pt.dbc.name_to_msg[name].address not in pt.addresses:
-        pt._add_message(name, math.nan)
+    register_navi_messages(pt)   # the stock navigation's road ahead for navi_camera (display only)
 
     return {
       Bus.pt: pt,

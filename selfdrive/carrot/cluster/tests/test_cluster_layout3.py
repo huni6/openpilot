@@ -120,8 +120,9 @@ def test_safety_sign_ahead_falls_back_to_the_car_navigation():
   def man(limit, dist, kind):
     return types.SimpleNamespace(xSpdLimit=limit, xSpdDist=dist, xSpdType=kind)
 
-  def car(limit, dist, real=0.0):
-    return types.SimpleNamespace(speedLimit=limit, speedLimitDistance=dist, naviCameraDistance=real)
+  def car(limit, dist, real=0.0, warning=None):
+    return types.SimpleNamespace(speedLimit=limit, speedLimitDistance=dist, naviCameraDistance=real,
+                                 naviCameraWarning=dist > 0.0 if warning is None else warning)
   none = (None, None, None)
   assert safety_sign_ahead(man(0, 0, -1), 1.05, car(60.0, 342.6, 512.4)) == (L3.CAR_NAVI_CAMERA, 512, 60), \
     "the head unit's real distance, not carrot's virtual one"
@@ -129,8 +130,12 @@ def test_safety_sign_ahead_falls_back_to_the_car_navigation():
     "no real distance yet: the sign alone (the virtual 360 m read as a real one)"
   assert safety_sign_ahead(None, 1.0, car(80.0, 12.0, 12.0)) == (L3.CAR_NAVI_CAMERA, 12, 80), "without carrotMan too"
   assert safety_sign_ahead(None, 1.0, car(80.0, 0.3, 0.3)) == (L3.CAR_NAVI_CAMERA, 1, 80), "never rounds to no distance"
-  assert safety_sign_ahead(None, 1.0, car(80.0, 0.0, 230.0)) == (L3.CAR_NAVI_CAMERA, 230, 80), \
+  assert safety_sign_ahead(None, 1.0, car(80.0, 0.0, 230.0, True)) == (L3.CAR_NAVI_CAMERA, 230, 80), \
     "the accelerator resets carrot's virtual distance; the matched camera stays"
+  assert safety_sign_ahead(None, 1.0, car(80.0, 0.0, 0.0, True)) == (L3.CAR_NAVI_CAMERA, None, 80), \
+    "and so does an unmatched warning's sign"
+  assert safety_sign_ahead(None, 1.0, car(30.0, 180.0, 0.0, False)) == none, \
+    "no warning (a 30 on a controlled-access road), whatever carrot's virtual distance"
   assert safety_sign_ahead(man(84, 445, 1), 1.05, car(60.0, 300.0, 280.0)) == (1, 445, 80), "the navigation app's first"
   assert safety_sign_ahead(man(0, 0, -1), 1.0, car(60.0, 0.0)) == none, "a road limit without the camera flag"
   assert safety_sign_ahead(man(0, 0, -1), 1.0, car(255.0, 100.0, 100.0)) == none, "255: no limit"
@@ -147,7 +152,7 @@ def test_live_source_shows_the_car_navigation_camera():
   """The live source hands carState to the camera lookup, so the EV6's head-unit camera reaches the sign."""
   import cluster_live
   source = object.__new__(cluster_live.OpenpilotLiveSource)
-  car = types.SimpleNamespace(speedLimit=60.0, speedLimitDistance=360.0, naviCameraDistance=280.0)
+  car = types.SimpleNamespace(speedLimit=60.0, speedLimitDistance=360.0, naviCameraDistance=280.0, naviCameraWarning=True)
   man = types.SimpleNamespace(xSpdLimit=0, xSpdDist=0, xSpdType=-1)
   source.sm = types.SimpleNamespace(alive={"carrotMan": True, "carState": True})
   data = {"carState": car, "carrotMan": man}
@@ -158,6 +163,7 @@ def test_live_source_shows_the_car_navigation_camera():
     (L3.CAR_NAVI_CAMERA, 280, 60)
   assert L3.safety_sign(state) == L3.SafetySign(L3.CAR_NAVI_CAMERA, "limit", 280, 60)
   car.speedLimitDistance = car.naviCameraDistance = 0.0
+  car.naviCameraWarning = False
   cleared = source._with_safety_sign(state)
   assert cleared.safety_sign_type is None and L3.safety_sign(cleared) is None, "the flag off clears it"
 

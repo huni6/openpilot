@@ -667,8 +667,10 @@ def safety_sign_ahead(carrot_man, safety_factor: float = 1.0,
   camera, which is when carState.speedLimitDistance runs): CAR_NAVI_CAMERA. Its distance is carState.naviCameraDistance,
   the real one from the head unit's road ahead (CAN-FD 0x4BE, opendbc hyundai/navi_camera.py), or None while that has
   not named the camera: speedLimitDistance is only carrot's virtual distance for slowing down (the limit times 6 m,
-  starting over while the flag stays on), and a driver took it for the real one (2026-12-14). A matched camera keeps
-  its sign while the accelerator resets speedLimitDistance."""
+  starting over while the flag stays on), and a driver took it for the real one (2026-12-14). The sign follows
+  carState.naviCameraWarning, the head unit's warning itself: it stays while the accelerator resets speedLimitDistance,
+  and a 30 km/h one on a controlled-access road is none (carrot-wip). An older carState without it falls back to
+  speedLimitDistance."""
   if carrot_man is not None:
     limit = _int_attr(carrot_man, "xSpdLimit")
     distance = _int_attr(carrot_man, "xSpdDist")
@@ -679,6 +681,10 @@ def safety_sign_ahead(carrot_man, safety_factor: float = 1.0,
   if car_state is not None:
     limit_kph = _float_attr(car_state, "speedLimit")
     real_m = _float_attr(car_state, "naviCameraDistance")
-    if 0.0 < limit_kph < 255.0 and (real_m > 0.0 or _float_attr(car_state, "speedLimitDistance") > 0.0):
+    try:
+      warning = bool(car_state.naviCameraWarning)
+    except Exception:
+      warning = _float_attr(car_state, "speedLimitDistance") > 0.0
+    if 0.0 < limit_kph < 255.0 and (warning or real_m > 0.0):
       return CAR_NAVI_CAMERA, max(1, int(round(real_m))) if real_m > 0.0 else None, int(round(limit_kph))
   return None, None, None

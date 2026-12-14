@@ -261,6 +261,7 @@ struct CarState {
   rightRearLatDist @80 :Float32; # rear-right corner radar lateral distance
   trailerConnected @81 :Bool; # trailer connection state after disconnect debounce
   naviCameraDistance @82 :Float32; # display only: m to the camera the stock navigation (Hyundai/Kia CAN-FD 0x4BE) warns of, 0 unknown
+  naviCameraWarning @83 :Bool; # display only: the stock navigation warns of a speed camera now, whatever the accelerator
 
   struct Tpms {
     fl @0 :Float32;

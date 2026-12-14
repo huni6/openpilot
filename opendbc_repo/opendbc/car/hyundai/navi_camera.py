@@ -14,11 +14,18 @@ This follows carrot-wip's VehicleNaviCanControl (ajouatom, 2026-09-13, checked o
 the control path: each camera profile becomes an absolute point (odometer + offset) and the odometer counts it down;
 the current warning takes the nearest camera of its limit between 30 m behind and the warning's own virtual endpoint
 (limit times 6 m from where it started) plus 40 m, so a later camera of the same limit is never borrowed; the warning's
-end retires it; a recalculation drops the rest. Until a profile matches there is no distance (0), and a matched one
-holds at 1 m while the warning lasts: carrot-wip saw these offsets point 30-40 m past the camera on some cars.
+end retires it. A recalculation drops the rest and any profile sent at or before it; a new route path drops the
+cameras of the old one. On a controlled-access road (0x4A3 LinkClass 1-3) a 30 km/h warning or camera is not one, as
+carrot-wip has it. Until a profile matches there is no distance (0). Past the matched camera it is 0 again while the
+warning lasts: carrot-wip holds 1 m there to keep slowing down, but a section enforcement keeps the warning on for
+kilometres past its first camera, and a HUD reading 1 m all that way is wrong. (carrot-wip also saw these offsets
+point 30-40 m past the camera on some cars: the number may run that much long.)
 """
+import math
 from dataclasses import dataclass
 
+PROFILE_MSG = "NEW_MSG_4BE"
+SEGMENT_MSG = "NEW_MSG_4B9"
 PROFILE_TYPE_ALERT_SPOT = 16
 CAMERA_KINDS = (0, 1, 2)
 MAX_EVENT_DISTANCE = 2500.0      # m; farther profiles are ignored (carrot-wip)
@@ -28,8 +35,40 @@ VIRTUAL_DISTANCE_TIME = 6.0      # carrot's virtual distance: the limit (km/h) t
 SAME_EVENT_DISTANCE = 20.0       # m; a repeat of a camera already held refreshes it
 MAX_EVENTS = 32
 PATH_INDEX_NONE = 63
+PATH_INDEX_MAIN = 0
 ROUTE_CALCULATED = 1
 ROUTE_RECALCULATING = 2
+CONTROLLED_ACCESS_LINK_CLASSES = (1, 2, 3)   # 0x4A3 LinkClass: freeway, IC, JC
+CONTROLLED_ACCESS_FALSE_LIMIT = 30           # km/h; not a camera on those roads (carrot-wip)
+
+
+def register_navi_messages(parser) -> None:
+  """Add 0x4BE and 0x4B9 to a CAN-FD pt parser from the start (sparse, so monitor_fingerprint's capture window can
+  miss them), optional (NaN: never a missing-message fault) and with a pinned 1 Hz rate: left to learn one, a
+  fast-learnt rate would tighten the whole bus's timeout (CANParser.bus_timeout takes every message's threshold)."""
+  for name in (SEGMENT_MSG, PROFILE_MSG):
+    msg = parser.dbc.name_to_msg.get(name)
+    if msg is None or msg.address in parser.addresses:
+      continue
+    parser._add_message(name, math.nan)
+    state = parser.message_states[msg.address]
+    state.frequency = 1.0
+    state.timeout_threshold = 10e9
+
+
+def navi_frames(parser, name: str) -> list[tuple[int, int]]:
+  """This step's frames of an 8-byte BYTE_1..BYTE_8 message as (timestamp ns, raw little-endian payload), oldest
+  first: vl_all holds them in order and the parser's timestamp ring ends with theirs."""
+  values = parser.vl_all.get(name)
+  msg = parser.dbc.name_to_msg.get(name)
+  if not values or msg is None or msg.address not in parser.message_states:
+    return []
+  count = len(values.get("BYTE_1", ()))
+  stamps = list(parser.message_states[msg.address].timestamps)
+  if count == 0 or count > len(stamps):
+    return []
+  frames = ((stamp, raw_from_bytes(values, i)) for i, stamp in enumerate(stamps[-count:]))
+  return [(stamp, raw) for stamp, raw in frames if raw is not None]
 
 
 def raw_from_bytes(values: dict, index: int = -1) -> int | None:
@@ -69,42 +108,70 @@ def route_segment(raw: int) -> tuple[int, int] | None:
   return (raw >> 13) & 0x3F, (raw >> 22) & 0x3
 
 
+def controlled_access(link_class) -> bool:
+  try:
+    return int(link_class) in CONTROLLED_ACCESS_LINK_CLASSES
+  except (TypeError, ValueError):
+    return False
+
+
+def camera_warning(warning: bool, limit_kph: float, on_controlled_access: bool) -> bool:
+  """Whether the head unit's camera warning (0x4A3 MapSource 2, or CAN Navi_HU's flag) is one to show."""
+  if not warning or not 0.0 < limit_kph < 255.0:
+    return False
+  return not (on_controlled_access and round(limit_kph) == CONTROLLED_ACCESS_FALSE_LIMIT)
+
+
 @dataclass
 class _Camera:
   target: float   # odometer, m
   limit_kph: int
   kind: int
+  path_index: int
 
 
 class NaviCameraDistance:
   def __init__(self):
     self.cameras: list[_Camera] = []
     self.route_path: int | None = None
+    self.recalculated_at = 0
     self.warning_limit = 0.0
     self.warning_end: float | None = None
     self.matched: _Camera | None = None
 
-  def update(self, odometer: float, warning: bool, limit_kph: float, profiles=(), segments=()) -> float:
+  def update(self, odometer: float, warning: bool, limit_kph: float, profiles=(), segments=(),
+             on_controlled_access: bool = False) -> float:
     """The distance (m) to the camera the stock navigation is warning of; 0 while unknown or without a warning.
-    profiles and segments are this step's raw 0x4BE and 0x4B9 payloads, oldest first."""
-    for raw in segments:
+    warning: camera_warning()'s answer. profiles and segments: this step's 0x4BE and 0x4B9 frames as
+    (timestamp ns, raw payload), oldest first."""
+    for stamp, raw in segments:
       segment = route_segment(raw)
       if segment is None:
         continue
       path_index, route = segment
       if route == ROUTE_RECALCULATING:
-        self.cameras = [camera for camera in self.cameras if camera is self.matched]
-      self.route_path = path_index if route in (0, ROUTE_CALCULATED) else None
+        self.recalculated_at = max(self.recalculated_at, stamp)
+        self._keep(lambda camera: False)
+        self.route_path = None
+      elif route in (0, ROUTE_CALCULATED):
+        if self.route_path is not None and path_index != self.route_path:
+          self._keep(lambda camera, path=path_index: camera.path_index in (PATH_INDEX_MAIN, path))
+        self.route_path = path_index
+      else:
+        self.route_path = None
 
-    for raw in profiles:
+    for stamp, raw in profiles:
       profile = camera_profile(raw)
-      if profile is not None and self._on_path(profile.path_index):
-        self._add(odometer + profile.offset_m, profile.limit_kph, profile.kind)
+      if profile is None or stamp <= self.recalculated_at or not self._on_path(profile.path_index):
+        continue
+      if on_controlled_access and profile.limit_kph == CONTROLLED_ACCESS_FALSE_LIMIT:
+        continue
+      self._add(odometer + profile.offset_m, profile)
 
-    self.cameras = [camera for camera in self.cameras
-                    if camera.target >= odometer - PASSED_EVENT_DISTANCE or camera is self.matched]
+    self._keep(lambda camera: camera.target >= odometer - PASSED_EVENT_DISTANCE and
+               not (on_controlled_access and camera.limit_kph == CONTROLLED_ACCESS_FALSE_LIMIT))
 
-    if not (warning and limit_kph > 0.0):
+    if not warning:
       self._end_warning()
       return 0.0
     if abs(limit_kph - self.warning_limit) >= 0.5:
@@ -116,19 +183,28 @@ class NaviCameraDistance:
       candidates = [camera for camera in self.cameras if abs(camera.limit_kph - limit_kph) < 0.5 and
                     odometer - PASSED_EVENT_DISTANCE <= camera.target <= end]
       self.matched = min(candidates, key=lambda camera: camera.target, default=None)
-    return 0.0 if self.matched is None else max(1.0, self.matched.target - odometer)
+    if self.matched is None:
+      return 0.0
+    remaining = self.matched.target - odometer
+    return max(1.0, remaining) if remaining > 0.0 else 0.0
 
   def _on_path(self, path_index: int) -> bool:
     if path_index == PATH_INDEX_NONE:
       return False
-    return self.route_path is None or path_index in (0, self.route_path)
+    return self.route_path is None or path_index in (PATH_INDEX_MAIN, self.route_path)
 
-  def _add(self, target: float, limit_kph: int, kind: int) -> None:
+  def _keep(self, wanted) -> None:
+    """Drops the cameras not wanted, except the one the current warning shows (its camera does not move)."""
+    self.cameras = [camera for camera in self.cameras if camera is self.matched or wanted(camera)]
+
+  def _add(self, target: float, profile: CameraProfile) -> None:
     for camera in self.cameras:
-      if camera.limit_kph == limit_kph and camera.kind == kind and abs(camera.target - target) < SAME_EVENT_DISTANCE:
+      if (camera.limit_kph == profile.limit_kph and camera.kind == profile.kind and
+          abs(camera.target - target) < SAME_EVENT_DISTANCE):
         camera.target = target
+        camera.path_index = profile.path_index
         return
-    self.cameras.append(_Camera(target, limit_kph, kind))
+    self.cameras.append(_Camera(target, profile.limit_kph, profile.kind, profile.path_index))
     self.cameras.sort(key=lambda camera: camera.target)
     del self.cameras[MAX_EVENTS:]
 
