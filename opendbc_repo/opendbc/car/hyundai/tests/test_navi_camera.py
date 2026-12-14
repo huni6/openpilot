@@ -133,6 +133,26 @@ def test_a_new_route_path_drops_the_old_paths_cameras():
   assert nav.update(0.0, True, 60.0, stamped(camera(60, 330, path_index=7))) == 330.0
 
 
+def test_the_first_path_after_a_recalculation_drops_the_others():
+  """Codex review 2 (2026-12-14): recalculating, a path 5 camera arrives while no path is known, then path 7 is set."""
+  nav = NaviCameraDistance()
+  nav.update(0.0, False, 0.0, segments=stamped(segment(5, 2)))
+  nav.update(0.0, False, 0.0, stamped(camera(60, 120, path_index=5)))
+  nav.update(0.0, False, 0.0, segments=stamped(segment(7, 1)))
+  assert nav.cameras == []
+  assert nav.update(0.0, True, 60.0, stamped(camera(60, 330, path_index=7))) == 330.0
+
+
+def test_a_camera_on_another_path_is_not_merged_into_one_nearby():
+  """Codex review 2 (2026-12-14): path 0's 330 m and path 5's 335 m stay two, so moving off path 5 keeps path 0's."""
+  for order in ((0, 5), (5, 0)):
+    nav = NaviCameraDistance()
+    nav.update(0.0, False, 0.0, stamped(*(camera(60, 330 if path == 0 else 335, path_index=path) for path in order)))
+    assert len(nav.cameras) == 2
+    nav.update(0.0, False, 0.0, segments=stamped(segment(7, 1)))
+    assert nav.update(0.0, True, 60.0) == 330.0, order
+
+
 def test_profiles_off_the_route_are_ignored():
   nav = NaviCameraDistance()
   assert nav.update(0.0, True, 60.0, stamped(camera(60, 300, path_index=63))) == 0.0, "path 63: none"

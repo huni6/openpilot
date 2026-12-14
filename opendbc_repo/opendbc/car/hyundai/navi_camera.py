@@ -154,7 +154,7 @@ class NaviCameraDistance:
         self._keep(lambda camera: False)
         self.route_path = None
       elif route in (0, ROUTE_CALCULATED):
-        if self.route_path is not None and path_index != self.route_path:
+        if path_index != self.route_path:   # the first path after none (a recalculation, the start) too
           self._keep(lambda camera, path=path_index: camera.path_index in (PATH_INDEX_MAIN, path))
         self.route_path = path_index
       else:
@@ -200,9 +200,8 @@ class NaviCameraDistance:
   def _add(self, target: float, profile: CameraProfile) -> None:
     for camera in self.cameras:
       if (camera.limit_kph == profile.limit_kph and camera.kind == profile.kind and
-          abs(camera.target - target) < SAME_EVENT_DISTANCE):
+          camera.path_index == profile.path_index and abs(camera.target - target) < SAME_EVENT_DISTANCE):
         camera.target = target
-        camera.path_index = profile.path_index
         return
     self.cameras.append(_Camera(target, profile.limit_kph, profile.kind, profile.path_index))
     self.cameras.sort(key=lambda camera: camera.target)
