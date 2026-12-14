@@ -4,6 +4,13 @@
   "notes": [
     {
       "commits": [
+        "e6c492fd"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 앨범 표지의 윗줄을 왼쪽 속도 숫자의 윗줄에 맞췄습니다(7픽셀 올림). 인게이지 때 아래 초록 빛은 240픽셀에서 200픽셀로 조금 낮췄습니다. 색은 그대로입니다.",
+      "en": "On the external HUD's new cluster (display mode 3) the album cover's top now lines up with the speed digits' top (7 px higher). The engaged green wash along the bottom comes down from 240 to 200 px, same colours."
+    },
+    {
+      "commits": [
         "4661d876"
       ],
       "ko": "외부 HUD 새 계기판(표시 모드 3)의 차선변경 효과가 언제 나올지 고를 수 있습니다. 당근웹 설정 › 화면 › 외부 HUD › '외부 HUD 차선변경 효과 시점': 0 깜빡이 점멸시(깜빡이를 켜 두는 동안, 흰색), 1 차선변경시(콤마가 자동으로 차선을 넘어가는 동안만, 흰색, 기본), 2 둘 다(깜빡이만 켜면 흰색, 콤마가 넘어가기 시작하면 초록색). 바꾸면 1초 안에 적용됩니다. 업데이트 뒤 처음 켤 때 설정을 다시 빌드하므로 그 전에는 1로 동작합니다.",
