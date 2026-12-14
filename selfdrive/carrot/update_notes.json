@@ -4,6 +4,15 @@
   "notes": [
     {
       "commits": [
+        "1083f953",
+        "897021b6",
+        "c54be1bd"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 순정 내비 단속 카메라까지 남은 거리를 실제 거리로 보여 줍니다. 예전 숫자는 carrot이 감속용으로 쓰는 추정값(제한속도×6 m)이라 실제와 맞지 않았습니다. 이제는 순정 내비가 차로 보내는 앞길 정보(현대·기아 CAN-FD)에서 카메라 위치를 읽어 계산합니다. 그 정보가 아직 오지 않았거나 카메라를 지난 뒤(구간단속 구간 안)에는 제한속도 표지만 나오고 숫자는 나오지 않습니다. 가속 페달을 밟아도 표지는 남습니다. 화면 표시만 바뀌고 감속 방식은 그대로입니다.",
+      "en": "The external HUD's new cluster (display mode 3) now shows the real distance to a stock-navigation speed camera. The old number was carrot's estimate for slowing down (the limit times 6 m) and did not match. It now comes from the road-ahead data the stock navigation sends the car (Hyundai/Kia CAN-FD); until that names the camera, or once past it inside a section, the sign shows the limit without a number, and it stays while the accelerator is pressed. Display only: the deceleration is unchanged."
+    },
+    {
+      "commits": [
         "e6c492fd"
       ],
       "ko": "외부 HUD 새 계기판(표시 모드 3)에서 앨범 표지의 윗줄을 왼쪽 속도 숫자의 윗줄에 맞췄습니다(7픽셀 올림). 인게이지 때 아래 초록 빛은 240픽셀에서 200픽셀로 조금 낮췄습니다. 색은 그대로입니다.",
