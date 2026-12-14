@@ -180,9 +180,9 @@ def test_layout_matches_the_design_rhythm():
   assert L3.SPEED_CY == 110.0 and L3.CRUISE_CY == 217.0 and L3.BAR_Y == 262.0 and L3.PILL_Y == 304.0
   assert L3.CAPTION_CY == 265.0, "the camera caption on the speed bar's row"
   assert L3.CONTENT_Y == 9.0, "the 462 px design sits in the middle of the 480 px panel"
-  assert L3.COVER == 180.0 and L3.COVER_Y == 60.0, "this branch: a smaller cover, lower (the design: 214 at 22)"
-  assert L3.COVER_Y + L3.MUSIC_H == pytest.approx(338.2), "the music block's bottom"
-  assert L3.ENGAGE_H == 240.0 and L3.ENGAGE_RADII[1] == 230.0, "this branch's taller engaged wash (the design: 132/126)"
+  assert L3.COVER == 180.0 and L3.COVER_Y == 53.0, "this branch: a smaller cover on the speed's top (the design: 214 at 22)"
+  assert L3.COVER_Y + L3.MUSIC_H == pytest.approx(331.2), "the music block's bottom"
+  assert L3.ENGAGE_H == 200.0 and L3.ENGAGE_RADII[1] == 191.0, "this branch's taller engaged wash (the design: 132/126)"
   assert L3.ENGAGE_RADIAL[0][1][3] == 71 and L3.ENGAGE_LINEAR[0][1][3] == 48, "the design's colours, unchanged"
 
 
@@ -192,13 +192,13 @@ def test_v14_lifts_the_content_56_px():
   assert L3.PILL_Y + L3.PILL_H == pytest.approx(317.0), "the left group's bottom (the design's ~317)"
 
 
-def test_the_smaller_cover_sits_lower_and_the_text_barely_moves():
-  """Asked for on this branch (2026-12-14): the cover 214 -> 180 px and lower. Against the design's v14 (214 px at top
-  22) the cover's centre is 21 px lower and the title and artist 4 px lower."""
+def test_the_smaller_cover_lines_up_with_the_speed_and_the_text_barely_moves():
+  """Asked for on this branch (2026-12-14): the cover 214 -> 180 px, its top on the speed digits' top. Against the
+  design's v14 (214 px at top 22) the cover's centre is 14 px lower and the title and artist 3 px higher."""
   design_cover_cy, design_title_cy, design_artist_cy = 22.0 + 107.0, 22.0 + 214.0 + 14.0 + 23.0, 318.1
-  assert L3.COVER_Y + L3.COVER * 0.5 - design_cover_cy == pytest.approx(21.0)
-  assert L3.TITLE_CY - design_title_cy == pytest.approx(4.0)
-  assert L3.ARTIST_CY - design_artist_cy == pytest.approx(4.0)
+  assert L3.COVER_Y + L3.COVER * 0.5 - design_cover_cy == pytest.approx(14.0)
+  assert L3.TITLE_CY - design_title_cy == pytest.approx(-3.0)
+  assert L3.ARTIST_CY - design_artist_cy == pytest.approx(-3.0)
   assert L3.COVER < L3.MUSIC_W, "the title and artist keep their 360 px"
 
 
@@ -478,12 +478,18 @@ def test_layout3_draws_every_section(renderer_class):
     middle = (700, 110, 1300, 340)
     assert with_event.crop(middle).tobytes() == without.crop(middle).tobytes(), "no comma event in the middle"
 
-    def lit_up(p):   # off the background, and not the 240 px engaged wash's green
+    def lit_up(p):   # off the background, and not the 200 px engaged wash's green
       return sum(abs(a - b) for a, b in zip(p, bg, strict=True)) > 60 and not p[1] > 1.3 * max(p[0], p[2])
     lit = sum(1 for y in range(110, 340, 4) for x in range(700, 1300, 4) if lit_up(with_event.getpixel((x, y))))
     assert lit == 0, ("the middle stays background", lit)
     green = without.getpixel((960, 340))
     assert green[1] > 1.3 * max(green[0], green[2]) and green[1] > 40, ("the engaged wash reaches above the music's bottom", green)
+
+    def first_row(x0, x1, lit):
+      return next(y for y in range(20, 240) if any(lit(without.getpixel((x, y))) for x in range(x0, x1)))
+    speed_top = first_row(150, 390, lambda p: max(p) > 150)
+    cover_top = first_row(1470, 1830, lambda p: sum(abs(a - b) for a, b in zip(p, bg, strict=True)) > 60)
+    assert abs(speed_top - cover_top) <= 1, ("the cover's top on the speed digits' top", speed_top, cover_top)
     assert renderer._ambient_step_errors_logged == set()
 
     def frame(kind, limit=None, distance=300):
