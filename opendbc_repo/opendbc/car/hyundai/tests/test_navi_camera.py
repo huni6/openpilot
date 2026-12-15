@@ -138,6 +138,45 @@ def test_after_passing_a_camera_the_warning_can_take_the_next_one():
   assert nav.update(810.0, True, 60.0) == 0.0, "and past that one, none"
 
 
+def test_a_nearer_camera_that_comes_later_takes_over():
+  """The wide window can take a far camera first; the warned one's profile arriving a step later wins."""
+  nav = NaviCameraDistance()
+  assert nav.update(0.0, True, 60.0, stamped(camera(60, 600))) == 600.0
+  assert nav.update(1.0, True, 60.0, stamped(camera(60, 298))) == 298.0
+  assert nav.update(298.0, True, 60.0) == 1.0
+
+
+def test_the_route_settling_on_another_path_moves_the_match():
+  nav = NaviCameraDistance()
+  assert nav.update(0.0, True, 60.0, stamped(camera(60, 600, path_index=5))) == 600.0
+  assert nav.update(1.0, True, 60.0, stamped(camera(60, 300, path_index=7)), stamped(segment(7, 0))) == 300.0
+  assert nav.matched.path_index == 7
+
+
+def test_a_shown_camera_the_route_left_stays_until_something_replaces_it():
+  nav = NaviCameraDistance()
+  assert nav.update(0.0, True, 60.0, stamped(camera(60, 300, path_index=5))) == 300.0
+  assert nav.update(10.0, True, 60.0, segments=stamped(segment(7, 0))) == 290.0
+
+
+def test_a_warning_ending_just_after_its_camera_keeps_the_next_one():
+  """0x4A3 runs ~5 Hz against CarState's 100 Hz: the warning can outlast its camera by a step."""
+  nav = NaviCameraDistance()
+  assert nav.update(0.0, True, 60.0, stamped(camera(60, 300), camera(60, 800))) == 300.0
+  assert nav.update(300.0, True, 60.0) == 500.0, "passed with the warning on: the next one"
+  assert nav.update(300.2, False, 60.0) == 0.0
+  assert nav.update(500.0, True, 60.0) == 300.0, "its own warning still finds it"
+
+
+@pytest.mark.parametrize("copy", [camera(60, 320, kind=2), camera(60, 305, path_index=8), camera(60, 345)],
+                         ids=["other kind 20 m on", "other path 5 m on", "drifted repeat 45 m on"])
+def test_a_copy_of_a_passed_camera_is_not_the_next_one(copy):
+  nav = NaviCameraDistance()
+  assert nav.update(0.0, True, 60.0, stamped(camera(60, 300), copy)) == 300.0
+  assert nav.update(300.0, True, 60.0) == 0.0
+  assert nav.update(330.0, True, 60.0) == 0.0
+
+
 def test_another_limit_is_not_this_warning():
   nav = NaviCameraDistance()
   assert nav.update(0.0, True, 50.0, stamped(camera(60, 200))) == 0.0
