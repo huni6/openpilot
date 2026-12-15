@@ -4,6 +4,24 @@
   "notes": [
     {
       "commits": [
+        "136b529f",
+        "5236d6f3",
+        "7432dc2e"
+      ],
+      "ko": "밤 고속도로에서 오른쪽 깜빡이를 켜도 차선을 안 바꾸던 문제를 고쳤습니다. 카메라가 오른쪽 흰 점선을 노란선으로 잘못 읽으면 중앙선으로 보고 막았는데, 우측통행에서 오른쪽에는 중앙선이 없습니다. 이제 운전자가 직접 오른쪽 깜빡이를 켜고 그 너머 차로가 또렷이 보이면 오른쪽 노란선은 넘어갑니다. 왼쪽 노란선, 도로 경계·장벽, 내비 자동 차선 변경은 예전처럼 막습니다. 켠 직후 5초 동안 '깜빡이 차선 변경 끔' 같은 설정이 늦게 적용되던 것도 고쳤습니다.",
+      "en": "Fixed the right blinker not changing lanes on a highway at night: the camera read the white dashed line on the right as yellow, and a yellow (centre) line blocks, but in right-hand traffic there is no centre line on the right. The driver's own right blinker now crosses a yellow line on the right when the lane beyond it is clearly seen. A yellow line on the left, a road edge or barrier, and navigation lane changes still stop as before. Lane change settings now apply from the start instead of 5 s in."
+    },
+    {
+      "commits": [
+        "3aacdb9b",
+        "04fe09bc",
+        "9686cf33"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 고속도로 과속 카메라의 남은 거리가 안 나오던 문제를 고쳤습니다. 순정 내비는 고속도로에서 약 1 km 앞부터 경고하는데, 카메라를 찾는 범위가 640 m뿐이라 놓쳤습니다. 이제 고속도로는 약 1.5 km, 시내는 600 m 안에서 찾습니다. 카메라를 지난 뒤 경고가 이어지면 다음 카메라 거리를 보여 줍니다.",
+      "en": "The external HUD new cluster (display mode 3) now shows the distance to a highway speed camera: the stock navigation warns about 1 km ahead on a highway, past the 640 m the camera was looked for in. It now looks within about 1.5 km on a highway and 600 m in town, and shows the next camera when the warning carries on past one."
+    },
+    {
+      "commits": [
         "fa387f93"
       ],
       "ko": "외부 HUD 새 계기판(표시 모드 3)에서 인게이지 때 아래에 나오는 초록 빛의 높이를 200픽셀에서 180픽셀로 줄였습니다. 색은 그대로입니다.",
