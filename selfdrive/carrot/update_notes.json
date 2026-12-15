@@ -6,10 +6,12 @@
       "commits": [
         "136b529f",
         "5236d6f3",
-        "7432dc2e"
+        "7432dc2e",
+        "a162e926",
+        "6dc2e11a"
       ],
-      "ko": "밤 고속도로에서 오른쪽 깜빡이를 켜도 차선을 안 바꾸던 문제를 고쳤습니다. 카메라가 오른쪽 흰 점선을 노란선으로 잘못 읽으면 중앙선으로 보고 막았는데, 우측통행에서 오른쪽에는 중앙선이 없습니다. 이제 운전자가 직접 오른쪽 깜빡이를 켜고 그 너머 차로가 또렷이 보이면 오른쪽 노란선은 넘어갑니다. 왼쪽 노란선, 도로 경계·장벽, 내비 자동 차선 변경은 예전처럼 막습니다. 켠 직후 5초 동안 '깜빡이 차선 변경 끔' 같은 설정이 늦게 적용되던 것도 고쳤습니다.",
-      "en": "Fixed the right blinker not changing lanes on a highway at night: the camera read the white dashed line on the right as yellow, and a yellow (centre) line blocks, but in right-hand traffic there is no centre line on the right. The driver's own right blinker now crosses a yellow line on the right when the lane beyond it is clearly seen. A yellow line on the left, a road edge or barrier, and navigation lane changes still stop as before. Lane change settings now apply from the start instead of 5 s in."
+      "ko": "밤 고속도로에서 깜빡이를 켜도 차선을 안 바꾸던 문제를 고쳤습니다. 카메라가 흰 점선을 노란선으로 잘못 읽으면 중앙선으로 보고 막았습니다. 이제 운전자가 직접 깜빡이를 켜면 선 색·실선·점선과 관계없이(노란선도) 차선을 바꿉니다. 도로 경계·장벽, 사각지대 차량, 옆 차로 공간은 예전처럼 확인합니다. 내비 자동 차선 변경은 예전처럼 점선에서 시작하고 노란선에서는 멈춥니다. 켠 직후 5초 동안 '깜빡이 차선 변경 끔' 같은 설정이 늦게 적용되던 것도 고쳤습니다.",
+      "en": "Fixed the blinker not changing lanes on a highway at night: the camera read a white dashed line as yellow, and a yellow (centre) line blocked. The driver's own blinker now changes lanes whatever the line's colour or type, yellow included. A road edge or barrier, a car in the blind spot and the room beyond are still checked, and navigation lane changes still start at a dashed line and stop at a yellow one. Lane change settings now apply from the start instead of 5 s in."
     },
     {
       "commits": [
