@@ -195,7 +195,8 @@ def test_layout_matches_the_design_rhythm():
   assert L3.CONTENT_Y == 9.0, "the 462 px design sits in the middle of the 480 px panel"
   assert L3.COVER == 180.0 and L3.COVER_Y == 53.0, "this branch: a smaller cover on the speed's top (the design: 214 at 22)"
   assert L3.COVER_Y + L3.MUSIC_H == pytest.approx(331.2), "the music block's bottom"
-  assert L3.ENGAGE_H == 200.0 and L3.ENGAGE_RADII[1] == 191.0, "this branch's taller engaged wash (the design: 132/126)"
+  assert L3.ENGAGE_H == 180.0 and L3.ENGAGE_RADII[1] == 172.0, "this branch's taller engaged wash (the design: 132/126)"
+  assert L3.ENGAGE_RADII[1] == round(L3.ENGAGE_H * 126 / 132), "the radial height keeps the design's ratio"
   assert L3.ENGAGE_RADIAL[0][1][3] == 71 and L3.ENGAGE_LINEAR[0][1][3] == 48, "the design's colours, unchanged"
 
 
@@ -491,12 +492,15 @@ def test_layout3_draws_every_section(renderer_class):
     middle = (700, 110, 1300, 340)
     assert with_event.crop(middle).tobytes() == without.crop(middle).tobytes(), "no comma event in the middle"
 
-    def lit_up(p):   # off the background, and not the 200 px engaged wash's green
+    def lit_up(p):   # off the background, and not the 180 px engaged wash's green
       return sum(abs(a - b) for a, b in zip(p, bg, strict=True)) > 60 and not p[1] > 1.3 * max(p[0], p[2])
     lit = sum(1 for y in range(110, 340, 4) for x in range(700, 1300, 4) if lit_up(with_event.getpixel((x, y))))
     assert lit == 0, ("the middle stays background", lit)
-    green = without.getpixel((960, 340))
-    assert green[1] > 1.3 * max(green[0], green[2]) and green[1] > 40, ("the engaged wash reaches above the music's bottom", green)
+    def greenish(p):
+      return p[1] > 1.3 * max(p[0], p[2]) and p[1] > 40
+    # 180 px (2026-12-15): visibly green from about y 354 (200 px: 340, the music's bottom)
+    assert greenish(without.getpixel((960, 360))), ("the engaged wash shows 120 px up", without.getpixel((960, 360)))
+    assert not greenish(without.getpixel((960, 340))), ("and fades out under the music's bottom", without.getpixel((960, 340)))
 
     def first_row(x0, x1, lit):
       return next(y for y in range(20, 240) if any(lit(without.getpixel((x, y))) for x in range(x0, x1)))
