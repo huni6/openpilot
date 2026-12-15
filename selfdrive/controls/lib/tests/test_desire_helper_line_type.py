@@ -1,8 +1,9 @@
 """The camera's solid/dashed line type no longer blocks a driver's lane change.
 
-A yellow (centre) line on the left, a road edge or a barrier still blocks (a yellow line on the right does
-not: right-hand traffic has no centre line there), and a navigation (ATC) lane change,
-which starts without the driver, still waits for a dashed line.
+A yellow (centre) line, a road edge or a barrier still blocks, except that the driver's own blinker may cross a
+yellow line on the right when a whole lane shows beyond it (right-hand traffic has no centre line there, and the
+camera reads white as yellow there at night). A navigation (ATC) lane change, which starts without the driver,
+still waits for a dashed line and stops at any yellow line.
 """
 from types import SimpleNamespace
 
@@ -29,6 +30,9 @@ class FakeParams:
 
   def get_float(self, key):
     return float(self.values.get(key, 0))
+
+  def get_bool(self, key):
+    return bool(self.values.get(key, False))
 
 
 def line(y):
@@ -67,12 +71,12 @@ def carrot(atc=""):
   return SimpleNamespace(atcType=atc, carrotCmdIndex=0, carrotCmd="", carrotArg="")
 
 
-def step(helper, cs, atc=""):
-  helper.update(cs, MODEL, True, 1.0, carrot(atc), RADAR)
+def step(helper, cs, atc="", model=MODEL):
+  helper.update(cs, model, True, 1.0, carrot(atc), RADAR)
 
 
-def warmed_up_helper(monkeypatch, lane_line_check, side, side_line):
-  monkeypatch.setattr(dh, "Params", lambda: FakeParams({"LaneLineCheck": lane_line_check}))
+def warmed_up_helper(monkeypatch, lane_line_check, side, side_line, **params):
+  monkeypatch.setattr(dh, "Params", lambda: FakeParams({"LaneLineCheck": lane_line_check, **params}))
   helper = dh.DesireHelper()
   # Long enough for the 100-frame param refresh and the lane-geometry counters.
   for _ in range(120):
@@ -107,12 +111,52 @@ def test_yellow_line_on_the_left_still_blocks(monkeypatch, lane_line_check, kind
 
 @pytest.mark.parametrize("lane_line_check", [0, 1, 2])
 @pytest.mark.parametrize("kind", [SOLID, DASHED, 4])
-def test_yellow_line_on_the_right_does_not_block(monkeypatch, lane_line_check, kind):
+def test_the_drivers_blinker_crosses_a_yellow_line_on_the_right(monkeypatch, lane_line_check, kind):
   """Right-hand traffic: a yellow line on the right is not a centre line. The EV6 log 261214_2125 read the white
   dashed line right of it as yellow dashed (20) or yellow DLM solid (24) on a highway at night."""
-  helper = driver_lane_change(monkeypatch, lane_line_check, "right", lane_line(YELLOW, kind))
+  helper = warmed_up_helper(monkeypatch, lane_line_check, "right", lane_line(YELLOW, kind))
+  assert not helper.lane_change_available_right, "not without the driver's blinker"
+  for _ in range(10):
+    step(helper, carstate("right", lane_line(YELLOW, kind), blinker=True))
   assert helper.lane_change_available_right
   assert helper.lane_change_state == LaneChangeState.laneChangeStarting
+
+
+def test_a_yellow_line_on_the_right_blocks_with_the_wheel_on_the_right(monkeypatch):
+  """Driver monitoring finding the wheel on the right: likely left-hand traffic, the centre line on the right."""
+  helper = warmed_up_helper(monkeypatch, 0, "right", lane_line(YELLOW, DASHED), IsRhdDetected=True)
+  for _ in range(10):
+    step(helper, carstate("right", lane_line(YELLOW, DASHED), blinker=True))
+  assert not helper.lane_change_available_right
+  assert helper.lane_change_state == LaneChangeState.preLaneChange
+
+
+def test_a_yellow_line_on_the_right_blocks_without_a_lane_beyond_it(monkeypatch):
+  """Room to a road edge alone is not a lane: a yellow kerb line marks no parking in Korea."""
+  edge_only = SimpleNamespace(**{**vars(MODEL), "laneLines": [line(-5.4), line(-1.8), line(1.8), line(3.2)],
+                                 "laneLineProbs": [0.9, 0.9, 0.9, 0.0], "roadEdges": [line(-9.0), line(4.8)]})
+  monkeypatch.setattr(dh, "Params", lambda: FakeParams({"LaneLineCheck": 0}))
+  helper = dh.DesireHelper()
+  for _ in range(120):
+    step(helper, carstate("right", lane_line(YELLOW, DASHED)), model=edge_only)
+  assert helper.right.edge_available and not helper.right.lane_available
+  for _ in range(10):
+    step(helper, carstate("right", lane_line(YELLOW, DASHED), blinker=True), model=edge_only)
+  assert not helper.lane_change_available_right
+  assert helper.lane_change_state == LaneChangeState.preLaneChange
+
+
+@pytest.mark.parametrize("atc", ["atc right", "turn right"])
+def test_navigation_stops_at_a_yellow_line_on_the_right(monkeypatch, atc):
+  """Codex 2026-12-16: without the driver, a 'turn right' guidance once crossed a yellow solid (24) on its own."""
+  yellow = lane_line(YELLOW, 4)
+  helper = warmed_up_helper(monkeypatch, 0, "right", yellow)
+  for _ in range(10):
+    step(helper, carstate("right", yellow, bsd=True), atc=atc)
+  for _ in range(100):
+    step(helper, carstate("right", yellow), atc=atc)
+  assert not helper.lane_change_available_right
+  assert helper.lane_change_state != LaneChangeState.laneChangeStarting
 
 
 @pytest.mark.parametrize("kind", [ROAD_EDGE, BARRIER])
@@ -155,12 +199,25 @@ def test_navigation_lane_change_still_waits_for_a_dashed_line(monkeypatch, lane_
 
 
 def test_line_allows_lane_change_ignores_solid_or_dashed():
-  left, right = dh.SideState("left"), dh.SideState("right")
+  side = dh.SideState("right")
   for kind in range(9):
-    for side in (left, right):
-      side.update_lane_line_info(lane_line(WHITE, kind))
-      assert dh.line_allows_lane_change(side) == (kind not in (ROAD_EDGE, BARRIER))
-    left.update_lane_line_info(lane_line(YELLOW, kind))
-    assert not dh.line_allows_lane_change(left)
-    right.update_lane_line_info(lane_line(YELLOW, kind))
-    assert dh.line_allows_lane_change(right) == (kind not in (ROAD_EDGE, BARRIER))
+    side.update_lane_line_info(lane_line(WHITE, kind))
+    assert dh.line_allows_lane_change(side) == (kind not in (ROAD_EDGE, BARRIER))
+    side.update_lane_line_info(lane_line(YELLOW, kind))
+    assert not dh.line_allows_lane_change(side)
+    assert dh.line_allows_lane_change(side, yellow_exempt=True) == (kind not in (ROAD_EDGE, BARRIER))
+
+
+def test_only_the_drivers_right_blinker_exempts_a_yellow_line():
+  left, right = dh.SideState("left"), dh.SideState("right")
+  left.lane_available = right.lane_available = True
+  def cs(left, right_):
+    return SimpleNamespace(leftBlinker=left, rightBlinker=right_)
+  assert dh.yellow_exempt_for_driver(right, cs(False, True), False, 0)
+  assert not dh.yellow_exempt_for_driver(left, cs(True, False), False, 0), "the centre line side"
+  assert not dh.yellow_exempt_for_driver(right, cs(False, False), False, 0), "no blinker: navigation or carrot"
+  assert not dh.yellow_exempt_for_driver(right, cs(True, True), False, 0), "hazards"
+  assert not dh.yellow_exempt_for_driver(right, cs(False, True), True, 0), "wheel on the right"
+  assert not dh.yellow_exempt_for_driver(right, cs(False, True), False, -1), "driver lane change off"
+  right.lane_available = False
+  assert not dh.yellow_exempt_for_driver(right, cs(False, True), False, 0), "no lane beyond it"

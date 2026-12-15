@@ -18,17 +18,27 @@ YELLOW_LANE_COLOR = 2  # Hyundai lane color: 0 none, 1 white, 2 yellow, 3 blue
 # 7 Botts dots, 8 barrier. A road edge or a barrier is not a lane line, so it still blocks.
 BOUNDARY_LANE_TYPES = (3, 8)
 # Right-hand traffic (Korea, China, the US: carrot's ko/zh/en users): a yellow centre line, with oncoming
-# traffic beyond it, is only ever on the car's left. The camera's colour is not reliable enough to trust a
-# yellow line on the right: an EV6 at 96 km/h on a highway at night (2026-12-14 21:25) read the white dashed
-# line to its right as yellow dashed for 20 s while the lane there was clear (3.3 m wide, road edge 5-6 m
-# off) and the left line read white, and two blinkers came to nothing.
-YELLOW_BLOCKS_SIDES = ("left",)
+# traffic beyond it, is only ever on the car's left. The camera's colour is not reliable on the right: an EV6 at
+# 96 km/h on a highway at night (2026-12-14 21:25) read the white dashed line to its right as yellow dashed for
+# 20 s while the lane there was clear (3.3 m wide, road edge 5-6 m off) and the left line read white, and two
+# right blinkers came to nothing. So the driver's own blinker may cross a yellow line on the right when the model
+# sees a whole lane beyond it (not just room to a road edge: a yellow kerb line marks no parking in Korea).
+# Anything that starts without the driver (navigation, carrot's command) still stops at it, and so does
+# everything when driver monitoring finds the wheel on the right (likely left-hand traffic).
+YELLOW_EXEMPT_SIDE = "right"
 
 
-def line_allows_lane_change(side: SideState) -> bool:
-  # A yellow (centre) line on the oncoming side, a road edge or a barrier blocks; solid versus dashed does not.
-  yellow_blocks = side.name in YELLOW_BLOCKS_SIDES and side.lane_line_info_raw // 10 == YELLOW_LANE_COLOR
-  return not yellow_blocks and side.lane_line_info_mod not in BOUNDARY_LANE_TYPES
+def line_allows_lane_change(side: SideState, yellow_exempt: bool = False) -> bool:
+  # A yellow (centre) line, a road edge or a barrier blocks; solid versus dashed does not.
+  yellow = side.lane_line_info_raw // 10 == YELLOW_LANE_COLOR
+  return (yellow_exempt or not yellow) and side.lane_line_info_mod not in BOUNDARY_LANE_TYPES
+
+
+def yellow_exempt_for_driver(side: SideState, carstate, wheel_on_right: bool, need_torque: int) -> bool:
+  """Whether the driver's own blinker may cross a yellow line on this side (see YELLOW_EXEMPT_SIDE)."""
+  if wheel_on_right or need_torque < 0 or side.name != YELLOW_EXEMPT_SIDE:
+    return False
+  return bool(carstate.rightBlinker) and not carstate.leftBlinker and side.lane_available
 
 
 class DesireHelper:
@@ -75,6 +85,7 @@ class DesireHelper:
     self.laneChangeNeedTorque = 0
     self.laneChangeBsd = 0
     self.laneLineCheck = 0
+    self.wheelOnRight = False
     self.laneChangeDelay = 0.0
     self.modelTurnSpeedFactor = 0.0
     self.model_turn_speed = 200.0
@@ -95,6 +106,7 @@ class DesireHelper:
       self.laneChangeNeedTorque = self.params.get_int("LaneChangeNeedTorque")
       self.laneChangeBsd = self.params.get_int("LaneChangeBsd")
       self.laneLineCheck = self.params.get_int("LaneLineCheck")
+      self.wheelOnRight = self.params.get_bool("IsRhdDetected")
       self.laneChangeDelay = self.params.get_float("LaneChangeDelay") * 0.1
       self.modelTurnSpeedFactor = self.params.get_float("ModelTurnSpeedFactor") * 0.1
 
@@ -211,9 +223,10 @@ class DesireHelper:
 
     # compute available (include BSD+object)
     # The camera's solid/dashed line type no longer blocks a lane change, whatever LaneLineCheck says;
-    # only a yellow (centre) line on the left, a road edge or a barrier does.
+    # only a yellow (centre) line, a road edge or a barrier does (a yellow line on the right not for the driver).
     left_line_ok = line_allows_lane_change(self.left)
-    right_line_ok = line_allows_lane_change(self.right)
+    right_line_ok = line_allows_lane_change(
+      self.right, yellow_exempt_for_driver(self.right, carstate, self.wheelOnRight, self.laneChangeNeedTorque))
     self.left.compute_lane_change_available(lane_line_info_lt_20=left_line_ok, ignore_bsd=ignore_bsd)
     self.right.compute_lane_change_available(lane_line_info_lt_20=right_line_ok, ignore_bsd=ignore_bsd)
 
