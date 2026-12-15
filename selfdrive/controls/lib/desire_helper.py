@@ -21,7 +21,9 @@ BOUNDARY_LANE_TYPES = (3, 8)
 # EV6 at 96 km/h on a highway at night (2026-12-14 21:25) read the white dashed line to its right as yellow for
 # 20 s while the lane there was clear, and two right blinkers came to nothing. The model's lane and road edge
 # room, the blind spot and side objects still gate it. Anything that starts without the driver (navigation,
-# carrot's command) still stops at a yellow line.
+# carrot's command) still stops at a yellow line. A blinker that comes on while a lane change is already under
+# way is not taken as the driver's: on a car with ENABLE_BLINKERS it is openpilot's own lamp read back.
+BLINKER_NOT_DRIVERS = -1
 
 
 def line_allows_lane_change(side: SideState, drivers_blinker: bool = False) -> bool:
@@ -31,13 +33,24 @@ def line_allows_lane_change(side: SideState, drivers_blinker: bool = False) -> b
   return drivers_blinker or side.lane_line_info_raw // 10 != YELLOW_LANE_COLOR
 
 
-def drivers_blinker_towards(side: SideState, carstate, need_torque: int) -> bool:
+def drivers_blinker_towards(side: SideState, blinker_owner: int, need_torque: int) -> bool:
   """The driver's own blinker towards this side alone (not hazards), with lane changes by blinker on."""
   if need_torque < 0:
     return False
-  if side.name == "left":
-    return bool(carstate.leftBlinker) and not carstate.rightBlinker
-  return bool(carstate.rightBlinker) and not carstate.leftBlinker
+  return blinker_owner == (BLINKER_LEFT if side.name == "left" else BLINKER_RIGHT)
+
+
+def next_blinker_owner(owner: int, carstate, lane_change_off: bool) -> int:
+  """BLINKER_LEFT/RIGHT for a blinker the driver turned on with no lane change under way (or switched over),
+  BLINKER_NOT_DRIVERS for one that came on during one, BLINKER_NONE when off or both (hazards)."""
+  st = bool(carstate.leftBlinker) * BLINKER_LEFT + bool(carstate.rightBlinker) * BLINKER_RIGHT
+  if st not in (BLINKER_LEFT, BLINKER_RIGHT):
+    return BLINKER_NONE
+  if owner == BLINKER_NONE:
+    return st if lane_change_off else BLINKER_NOT_DRIVERS
+  if owner != BLINKER_NOT_DRIVERS:
+    return st   # the driver switched sides
+  return owner
 
 
 class DesireHelper:
@@ -67,6 +80,7 @@ class DesireHelper:
     # blinker/ATC state (원본 변수들 유지)
     self.blinker_ignore = False
     self.driver_blinker_state = BLINKER_NONE
+    self.blinker_owner = BLINKER_NONE
     self.carrot_blinker_state = BLINKER_NONE
     self.carrot_lane_change_count = 0
     self.carrot_cmd_index_last = 0
@@ -221,12 +235,13 @@ class DesireHelper:
     # compute available (include BSD+object)
     # The camera's solid/dashed line type no longer blocks a lane change, whatever LaneLineCheck says;
     # only a road edge or a barrier does, and a yellow (centre) line unless the driver's own blinker asks.
-    left_line_ok = line_allows_lane_change(
-      self.left, drivers_blinker_towards(self.left, carstate, self.laneChangeNeedTorque))
-    right_line_ok = line_allows_lane_change(
-      self.right, drivers_blinker_towards(self.right, carstate, self.laneChangeNeedTorque))
-    self.left.compute_lane_change_available(lane_line_info_lt_20=left_line_ok, ignore_bsd=ignore_bsd)
-    self.right.compute_lane_change_available(lane_line_info_lt_20=right_line_ok, ignore_bsd=ignore_bsd)
+    self.blinker_owner = next_blinker_owner(self.blinker_owner, carstate, self.lane_change_state == LaneChangeState.off)
+    for side in (self.left, self.right):
+      drivers = drivers_blinker_towards(side, self.blinker_owner, self.laneChangeNeedTorque)
+      side.compute_lane_change_available(lane_line_info_lt_20=line_allows_lane_change(side, drivers), ignore_bsd=ignore_bsd)
+      if drivers and not line_allows_lane_change(side):
+        # Let through by the blinker itself, not a block clearing: no release pulse to skip LaneChangeDelay with.
+        side.lane_change_available_released = False
 
     self.left.update_triggers()
     self.right.update_triggers()

@@ -190,11 +190,57 @@ def test_line_allows_lane_change():
 
 def test_drivers_blinker_towards():
   left, right = dh.SideState("left"), dh.SideState("right")
+  assert dh.drivers_blinker_towards(right, dh.BLINKER_RIGHT, 0)
+  assert dh.drivers_blinker_towards(left, dh.BLINKER_LEFT, 0)
+  assert not dh.drivers_blinker_towards(left, dh.BLINKER_RIGHT, 0), "the other side"
+  assert not dh.drivers_blinker_towards(right, dh.BLINKER_NONE, 0), "no blinker: navigation or carrot"
+  assert not dh.drivers_blinker_towards(right, dh.BLINKER_NOT_DRIVERS, 0), "came on during a lane change"
+  assert not dh.drivers_blinker_towards(right, dh.BLINKER_RIGHT, -1), "lane change by blinker off"
+
+
+def test_next_blinker_owner():
   def cs(left_on, right_on):
     return SimpleNamespace(leftBlinker=left_on, rightBlinker=right_on)
-  assert dh.drivers_blinker_towards(right, cs(False, True), 0)
-  assert dh.drivers_blinker_towards(left, cs(True, False), 0)
-  assert not dh.drivers_blinker_towards(left, cs(False, True), 0), "the other side"
-  assert not dh.drivers_blinker_towards(right, cs(False, False), 0), "no blinker: navigation or carrot"
-  assert not dh.drivers_blinker_towards(right, cs(True, True), 0), "hazards"
-  assert not dh.drivers_blinker_towards(right, cs(False, True), -1), "lane change by blinker off"
+  nxt = dh.next_blinker_owner
+  assert nxt(dh.BLINKER_NONE, cs(False, True), True) == dh.BLINKER_RIGHT
+  assert nxt(dh.BLINKER_NONE, cs(False, True), False) == dh.BLINKER_NOT_DRIVERS, "openpilot's lamp read back"
+  assert nxt(dh.BLINKER_NOT_DRIVERS, cs(False, True), True) == dh.BLINKER_NOT_DRIVERS, "until it goes off"
+  assert nxt(dh.BLINKER_RIGHT, cs(True, False), False) == dh.BLINKER_LEFT, "the driver switched sides"
+  assert nxt(dh.BLINKER_RIGHT, cs(True, True), False) == dh.BLINKER_NONE, "hazards"
+  assert nxt(dh.BLINKER_RIGHT, cs(False, False), False) == dh.BLINKER_NONE
+
+
+@pytest.mark.parametrize("request_", ["turn left", "carrot"])
+def test_openpilots_own_blinker_read_back_does_not_cross_yellow(monkeypatch, request_):
+  """Codex 2026-12-16: with ENABLE_BLINKERS openpilot lights the lamp during its own lane change and carState reads it
+  back; that is not the driver asking."""
+  yellow = lane_line(YELLOW, 4)
+  # A road edge 3.7 m off: a 'turn left' there is taken as a lane change (maneuver_classifier).
+  near_edge = SimpleNamespace(**{**vars(MODEL), "roadEdges": [line(-5.5), line(9.0)]})
+  helper = warmed_up_helper(monkeypatch, 0, "left", yellow)
+  lamp = False
+  for _ in range(30):
+    cmd = carrot("turn left" if request_ == "turn left" else "")
+    if request_ == "carrot":
+      cmd.carrotCmdIndex, cmd.carrotCmd, cmd.carrotArg = 1, "LANECHANGE", "LEFT"
+    helper.update(carstate("left", yellow, blinker=lamp), near_edge, True, 1.0, cmd, RADAR)
+    lamp = helper.lane_change_state != LaneChangeState.off and helper.lane_change_direction == dh.LaneChangeDirection.left
+    assert helper.lane_change_state != LaneChangeState.laneChangeStarting
+
+
+def test_switching_blinker_sides_onto_yellow_still_waits_the_delay(monkeypatch):
+  """Codex 2026-12-16: right then straight to left (no frame between) started at once, skipping LaneChangeDelay."""
+  yellow = lane_line(YELLOW, 4)
+  monkeypatch.setattr(dh, "Params", lambda: FakeParams({"LaneLineCheck": 0, "LaneChangeDelay": 5}))
+  helper = dh.DesireHelper()
+  for _ in range(25):
+    step(helper, carstate("left", yellow))
+  cs = carstate("left", yellow)
+  cs.rightBlinker = True
+  step(helper, cs)
+  frames = 0
+  while helper.lane_change_state != LaneChangeState.laneChangeStarting and frames < 40:
+    step(helper, carstate("left", yellow, blinker=True))
+    frames += 1
+  assert helper.lane_change_state == LaneChangeState.laneChangeStarting
+  assert frames * dh.DT_MDL >= 0.5 - 1e-6
