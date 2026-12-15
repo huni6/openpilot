@@ -4,6 +4,13 @@
   "notes": [
     {
       "commits": [
+        "fa387f93"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 인게이지 때 아래에 나오는 초록 빛의 높이를 200픽셀에서 180픽셀로 줄였습니다. 색은 그대로입니다.",
+      "en": "The external HUD new cluster's (display mode 3) engaged green wash along the bottom is now 180 px high instead of 200; the colours are unchanged."
+    },
+    {
+      "commits": [
         "db3f1bb9"
       ],
       "ko": "외부 HUD 새 계기판(표시 모드 3)에서 콤마가 자동으로 차선을 바꾸는 동안의 효과 색을 당근웹에서 고를 수 있습니다. 설정 › 화면 › 외부 HUD › 기본의 '외부 HUD 차선변경 색'에서 노란색(기본), 파란색, 주황색 중에 고릅니다. '외부 HUD 차선변경 효과 시점'이 2일 때 적용되고, 깜빡이만 켰을 때는 예전처럼 흰색입니다. 예전 초록색 대신 이 색이 나옵니다.",
