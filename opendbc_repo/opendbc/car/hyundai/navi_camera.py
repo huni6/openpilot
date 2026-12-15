@@ -20,7 +20,7 @@ city one 338 m ahead (340 m: matched by 2 m). It warns about 300 m ahead in town
 profiles run 30-40 m long, so the window is the warning lead below (at least the virtual distance) plus 80 m.
 The nearest is chosen again every step (a nearer profile may come later, the route may settle on another path).
 Once the matched camera is passed while the warning lasts (a section, or the next camera right after), it and any
-copy of it within 50 m past it go, and the window starts again from there; the warning's end then leaves that next
+copy of it within 50 m past it go (also one sent again after), and the window starts again from there; the warning's end then leaves that next
 camera for its own warning. A recalculation drops the rest and any profile sent at or before it; a new route path drops the
 cameras of the old one. On a controlled-access road (0x4A3 LinkClass 1-3) a 30 km/h warning or camera is not one, as
 carrot-wip has it. Until a profile matches there is no distance (0). Past the matched camera it is 0 again while the
@@ -155,6 +155,7 @@ class NaviCameraDistance:
     self.warning_limit = 0.0
     self.warning_end: float | None = None
     self.warning_passed = False   # the warning's own camera was passed while it lasted: matched is the next one
+    self.last_passed: _Camera | None = None   # copies of it may still come in after it was passed
     self.matched: _Camera | None = None
 
   def update(self, odometer: float, warning: bool, limit_kph: float, profiles=(), segments=(),
@@ -200,9 +201,9 @@ class NaviCameraDistance:
       # Passed while the warning lasts (a section, or the next camera right after): drop it and any copy of it
       # just past it (another kind or path, or a repeat that drifted), and give the next camera of this limit a
       # window of its own from here.
-      passed = self.matched
-      self.cameras = [camera for camera in self.cameras if camera is not passed and
-                      not (camera.limit_kph == passed.limit_kph and camera.target <= passed.target + PASSED_COPY_DISTANCE)]
+      self.last_passed = self.matched
+      self.cameras = [camera for camera in self.cameras if camera is not self.last_passed and
+                      not self._copy_of_passed(camera)]
       self.matched = None
       self.warning_end = odometer + warning_lead(limit_kph, on_controlled_access)
       self.warning_passed = True
@@ -211,7 +212,7 @@ class NaviCameraDistance:
     # Chosen again every step, so a nearer profile that comes later, or the route settling on another path, wins.
     # One already shown that the route left behind stays only while nothing on the route takes its place.
     in_window = [camera for camera in self.cameras if abs(camera.limit_kph - limit_kph) < 0.5 and
-                 behind <= camera.target <= end]
+                 behind <= camera.target <= end and not self._copy_of_passed(camera)]
     on_route = [camera for camera in in_window if self._on_path(camera.path_index)]
     kept = self.matched if any(camera is self.matched for camera in in_window) else None
     self.matched = min(on_route, key=lambda camera: camera.target, default=kept)
@@ -219,6 +220,10 @@ class NaviCameraDistance:
       return 0.0
     remaining = self.matched.target - odometer
     return max(1.0, remaining) if remaining > 0.0 else 0.0
+
+  def _copy_of_passed(self, camera: _Camera) -> bool:
+    passed = self.last_passed
+    return passed is not None and camera.limit_kph == passed.limit_kph and camera.target <= passed.target + PASSED_COPY_DISTANCE
 
   def _on_path(self, path_index: int) -> bool:
     if path_index == PATH_INDEX_NONE:

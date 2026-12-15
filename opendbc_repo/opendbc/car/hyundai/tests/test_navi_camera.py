@@ -168,6 +168,15 @@ def test_a_warning_ending_just_after_its_camera_keeps_the_next_one():
   assert nav.update(500.0, True, 60.0) == 300.0, "its own warning still finds it"
 
 
+def test_a_copy_of_a_passed_camera_sent_after_it_is_not_the_next_one():
+  """Codex 2026-12-16: a copy at 321 m (20 m from 301 m) sent just after passing the 300 m camera."""
+  nav = NaviCameraDistance()
+  assert nav.update(0.0, True, 60.0, stamped(camera(60, 300), camera(60, 800))) == 300.0
+  assert nav.update(300.0, True, 60.0) == 500.0
+  assert nav.update(301.0, True, 60.0, stamped(camera(60, 20))) == 499.0
+  assert nav.update(321.0, True, 60.0) == 479.0
+
+
 @pytest.mark.parametrize("copy", [camera(60, 320, kind=2), camera(60, 305, path_index=8), camera(60, 345)],
                          ids=["other kind 20 m on", "other path 5 m on", "drifted repeat 45 m on"])
 def test_a_copy_of_a_passed_camera_is_not_the_next_one(copy):
