@@ -798,8 +798,10 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
           values["LANELINE_RIGHT"] = 2 if hud_control.rightLaneVisible else 0
         else:
           lane_color = 6 if md is not None and md.meta.laneChangeAvailableLeft else 2
-          # Matches desire_helper: a yellow line, road edge (3) or barrier (8) blocks; solid or dashed does not.
-          lane_line_warn_left = CS.out.leftLaneLine // 10 == 2 or CS.out.leftLaneLine % 10 in (3, 8)
+          # Matches desire_helper: a road edge (3) or a barrier (8) blocks, and a yellow line unless the driver's
+          # own blinker makes it available; solid or dashed does not.
+          available_left = md is not None and md.meta.laneChangeAvailableLeft
+          lane_line_warn_left = (CS.out.leftLaneLine // 10 == 2 and not available_left) or CS.out.leftLaneLine % 10 in (3, 8)
           lane_color = 4 if lane_line_warn_left or CS.out.leftBlindspot else lane_color
           if hud_control.leftLaneDepart:
             values["LANELINE_LEFT"] = 4 if (frame // 50) % 2 == 0 else 1
@@ -807,8 +809,7 @@ def create_ccnc_messages(CP, packer, CAN, frame, CC, CS, hud_control,
             values["LANELINE_LEFT"] = lane_color if hud_control.leftLaneVisible else 0
 
           lane_color = 6 if md is not None and md.meta.laneChangeAvailableRight else 2
-          # Matches desire_helper: a yellow line, a road edge (3) or a barrier (8) blocks, but the driver's own
-          # blinker may cross a yellow line on the right (often white misread at night) when it shows available.
+          # As on the left.
           available_right = md is not None and md.meta.laneChangeAvailableRight
           lane_line_warn_right = (CS.out.rightLaneLine // 10 == 2 and not available_right) or CS.out.rightLaneLine % 10 in (3, 8)
           lane_color = 4 if lane_line_warn_right or CS.out.rightBlindspot else lane_color

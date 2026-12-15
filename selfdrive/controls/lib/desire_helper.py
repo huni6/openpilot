@@ -17,30 +17,27 @@ YELLOW_LANE_COLOR = 2  # Hyundai lane color: 0 none, 1 white, 2 yellow, 3 blue
 # Hyundai lane type: 0 dashed, 1 solid, 2 undecided, 3 road edge, 4/5/6 DLM inner solid/dashed/undecided,
 # 7 Botts dots, 8 barrier. A road edge or a barrier is not a lane line, so it still blocks.
 BOUNDARY_LANE_TYPES = (3, 8)
-# Right-hand traffic (Korea, China, the US: carrot's ko/zh/en users): a yellow centre line, with oncoming
-# traffic beyond it, is only ever on the car's left. The camera's colour is not reliable on the right: an EV6 at
-# 96 km/h on a highway at night (2026-12-14 21:25) read the white dashed line to its right as yellow dashed for
-# 20 s while the lane there was clear (3.3 m wide, road edge 5-6 m off) and the left line read white, and two
-# right blinkers came to nothing. So the driver's own blinker may cross a yellow line on the right when the model
-# sees a whole lane beyond it: its outer line wide enough and sure (not just room to a road edge, as a yellow kerb
-# line marking no parking in Korea leaves).
-# Anything that starts without the driver (navigation, carrot's command) still stops at it, and so does
-# everything when driver monitoring finds the wheel on the right (likely left-hand traffic).
-YELLOW_EXEMPT_SIDE = "right"
+# The driver's own blinker changes lanes whatever the camera calls the line, yellow too (user, 2026-12-16): an
+# EV6 at 96 km/h on a highway at night (2026-12-14 21:25) read the white dashed line to its right as yellow for
+# 20 s while the lane there was clear, and two right blinkers came to nothing. The model's lane and road edge
+# room, the blind spot and side objects still gate it. Anything that starts without the driver (navigation,
+# carrot's command) still stops at a yellow line.
 
 
-def line_allows_lane_change(side: SideState, yellow_exempt: bool = False) -> bool:
-  # A yellow (centre) line, a road edge or a barrier blocks; solid versus dashed does not.
-  yellow = side.lane_line_info_raw // 10 == YELLOW_LANE_COLOR
-  return (yellow_exempt or not yellow) and side.lane_line_info_mod not in BOUNDARY_LANE_TYPES
-
-
-def yellow_exempt_for_driver(side: SideState, carstate, wheel_on_right: bool, need_torque: int) -> bool:
-  """Whether the driver's own blinker may cross a yellow line on this side (see YELLOW_EXEMPT_SIDE)."""
-  if wheel_on_right or need_torque < 0 or side.name != YELLOW_EXEMPT_SIDE:
+def line_allows_lane_change(side: SideState, drivers_blinker: bool = False) -> bool:
+  # A road edge or a barrier blocks; a yellow (centre) line blocks unless it is the driver's own blinker.
+  if side.lane_line_info_mod in BOUNDARY_LANE_TYPES:
     return False
-  return (bool(carstate.rightBlinker) and not carstate.leftBlinker and side.lane_available and
-          side.lane_exist_count.counter > 0)
+  return drivers_blinker or side.lane_line_info_raw // 10 != YELLOW_LANE_COLOR
+
+
+def drivers_blinker_towards(side: SideState, carstate, need_torque: int) -> bool:
+  """The driver's own blinker towards this side alone (not hazards), with lane changes by blinker on."""
+  if need_torque < 0:
+    return False
+  if side.name == "left":
+    return bool(carstate.leftBlinker) and not carstate.rightBlinker
+  return bool(carstate.rightBlinker) and not carstate.leftBlinker
 
 
 class DesireHelper:
@@ -87,7 +84,6 @@ class DesireHelper:
     self.laneChangeNeedTorque = 0
     self.laneChangeBsd = 0
     self.laneLineCheck = 0
-    self.wheelOnRight = False
     self.laneChangeDelay = 0.0
     self.modelTurnSpeedFactor = 0.0
     self.model_turn_speed = 200.0
@@ -104,11 +100,10 @@ class DesireHelper:
   # params/model
   # ─────────────────────────────────────────────
   def _update_params_periodic(self):
-    if self.frame % 100 == 1:   # from the first update, not 5 s in: a lane change set off or the wheel on the right
+    if self.frame % 100 == 1:   # from the first update, not 5 s in (a lane change by blinker set off, say)
       self.laneChangeNeedTorque = self.params.get_int("LaneChangeNeedTorque")
       self.laneChangeBsd = self.params.get_int("LaneChangeBsd")
       self.laneLineCheck = self.params.get_int("LaneLineCheck")
-      self.wheelOnRight = self.params.get_bool("IsRhdDetected")
       self.laneChangeDelay = self.params.get_float("LaneChangeDelay") * 0.1
       self.modelTurnSpeedFactor = self.params.get_float("ModelTurnSpeedFactor") * 0.1
 
@@ -225,10 +220,11 @@ class DesireHelper:
 
     # compute available (include BSD+object)
     # The camera's solid/dashed line type no longer blocks a lane change, whatever LaneLineCheck says;
-    # only a yellow (centre) line, a road edge or a barrier does (a yellow line on the right not for the driver).
-    left_line_ok = line_allows_lane_change(self.left)
+    # only a road edge or a barrier does, and a yellow (centre) line unless the driver's own blinker asks.
+    left_line_ok = line_allows_lane_change(
+      self.left, drivers_blinker_towards(self.left, carstate, self.laneChangeNeedTorque))
     right_line_ok = line_allows_lane_change(
-      self.right, yellow_exempt_for_driver(self.right, carstate, self.wheelOnRight, self.laneChangeNeedTorque))
+      self.right, drivers_blinker_towards(self.right, carstate, self.laneChangeNeedTorque))
     self.left.compute_lane_change_available(lane_line_info_lt_20=left_line_ok, ignore_bsd=ignore_bsd)
     self.right.compute_lane_change_available(lane_line_info_lt_20=right_line_ok, ignore_bsd=ignore_bsd)
 
