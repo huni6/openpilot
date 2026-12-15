@@ -22,7 +22,8 @@ BOUNDARY_LANE_TYPES = (3, 8)
 # 96 km/h on a highway at night (2026-12-14 21:25) read the white dashed line to its right as yellow dashed for
 # 20 s while the lane there was clear (3.3 m wide, road edge 5-6 m off) and the left line read white, and two
 # right blinkers came to nothing. So the driver's own blinker may cross a yellow line on the right when the model
-# sees a whole lane beyond it (not just room to a road edge: a yellow kerb line marks no parking in Korea).
+# sees a whole lane beyond it: its outer line wide enough and sure (not just room to a road edge, as a yellow kerb
+# line marking no parking in Korea leaves).
 # Anything that starts without the driver (navigation, carrot's command) still stops at it, and so does
 # everything when driver monitoring finds the wheel on the right (likely left-hand traffic).
 YELLOW_EXEMPT_SIDE = "right"
@@ -38,7 +39,8 @@ def yellow_exempt_for_driver(side: SideState, carstate, wheel_on_right: bool, ne
   """Whether the driver's own blinker may cross a yellow line on this side (see YELLOW_EXEMPT_SIDE)."""
   if wheel_on_right or need_torque < 0 or side.name != YELLOW_EXEMPT_SIDE:
     return False
-  return bool(carstate.rightBlinker) and not carstate.leftBlinker and side.lane_available
+  return (bool(carstate.rightBlinker) and not carstate.leftBlinker and side.lane_available and
+          side.lane_exist_count.counter > 0)
 
 
 class DesireHelper:
@@ -102,7 +104,7 @@ class DesireHelper:
   # params/model
   # ─────────────────────────────────────────────
   def _update_params_periodic(self):
-    if self.frame % 100 == 0:
+    if self.frame % 100 == 1:   # from the first update, not 5 s in: a lane change set off or the wheel on the right
       self.laneChangeNeedTorque = self.params.get_int("LaneChangeNeedTorque")
       self.laneChangeBsd = self.params.get_int("LaneChangeBsd")
       self.laneLineCheck = self.params.get_int("LaneLineCheck")

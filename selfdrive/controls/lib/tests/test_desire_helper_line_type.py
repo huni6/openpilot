@@ -146,6 +146,33 @@ def test_a_yellow_line_on_the_right_blocks_without_a_lane_beyond_it(monkeypatch)
   assert helper.lane_change_state == LaneChangeState.preLaneChange
 
 
+def test_a_yellow_line_on_the_right_blocks_when_the_lane_beyond_is_unsure(monkeypatch):
+  """Codex 2026-12-16: wide enough by its predicted position but the outer line's probability 0."""
+  unsure = SimpleNamespace(**{**vars(MODEL), "laneLineProbs": [0.9, 0.9, 0.9, 0.0], "roadEdges": [line(-9.0), line(4.8)]})
+  monkeypatch.setattr(dh, "Params", lambda: FakeParams({"LaneLineCheck": 0}))
+  helper = dh.DesireHelper()
+  for _ in range(120):
+    step(helper, carstate("right", lane_line(YELLOW, 4)), model=unsure)
+  assert helper.right.lane_available and helper.right.lane_exist_count.counter < 0
+  for _ in range(10):
+    step(helper, carstate("right", lane_line(YELLOW, 4), blinker=True), model=unsure)
+  assert not helper.lane_change_available_right
+  assert helper.lane_change_state == LaneChangeState.preLaneChange
+
+
+@pytest.mark.parametrize("params", [{"IsRhdDetected": True}, {"LaneChangeNeedTorque": -1}],
+                         ids=["wheel on the right", "lane change by blinker off"])
+def test_settings_apply_from_the_first_frames(monkeypatch, params):
+  """Codex 2026-12-16: settings were read only from frame 100 (5 s), so the first seconds used the defaults."""
+  monkeypatch.setattr(dh, "Params", lambda: FakeParams({"LaneLineCheck": 0, **params}))
+  helper = dh.DesireHelper()
+  for _ in range(25):
+    step(helper, carstate("right", lane_line(YELLOW, 4)))
+  for _ in range(20):
+    step(helper, carstate("right", lane_line(YELLOW, 4), blinker=True))
+  assert helper.lane_change_state != LaneChangeState.laneChangeStarting
+
+
 @pytest.mark.parametrize("atc", ["atc right", "turn right"])
 def test_navigation_stops_at_a_yellow_line_on_the_right(monkeypatch, atc):
   """Codex 2026-12-16: without the driver, a 'turn right' guidance once crossed a yellow solid (24) on its own."""
@@ -211,6 +238,7 @@ def test_line_allows_lane_change_ignores_solid_or_dashed():
 def test_only_the_drivers_right_blinker_exempts_a_yellow_line():
   left, right = dh.SideState("left"), dh.SideState("right")
   left.lane_available = right.lane_available = True
+  left.lane_exist_count.counter = right.lane_exist_count.counter = 10
   def cs(left, right_):
     return SimpleNamespace(leftBlinker=left, rightBlinker=right_)
   assert dh.yellow_exempt_for_driver(right, cs(False, True), False, 0)
@@ -219,5 +247,8 @@ def test_only_the_drivers_right_blinker_exempts_a_yellow_line():
   assert not dh.yellow_exempt_for_driver(right, cs(True, True), False, 0), "hazards"
   assert not dh.yellow_exempt_for_driver(right, cs(False, True), True, 0), "wheel on the right"
   assert not dh.yellow_exempt_for_driver(right, cs(False, True), False, -1), "driver lane change off"
+  right.lane_exist_count.counter = -1
+  assert not dh.yellow_exempt_for_driver(right, cs(False, True), False, 0), "the lane beyond it unsure"
+  right.lane_exist_count.counter = 10
   right.lane_available = False
   assert not dh.yellow_exempt_for_driver(right, cs(False, True), False, 0), "no lane beyond it"
