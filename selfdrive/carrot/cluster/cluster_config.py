@@ -99,12 +99,19 @@ CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR = 1
 CLUSTER_LANE_CHANGE_EFFECT_DEFAULT = CLUSTER_LANE_CHANGE_EFFECT_SHOOTING_STAR
 # ClusterHudLaneChangeEffectTrigger: when display mode 3 runs that effect (asked for, 2026-12-14). 0 while a turn
 # signal is on (white), 1 only while openpilot's lane change is under way (white; the default, as since 2026-12-12),
-# 2 both: white for a turn signal, green once openpilot's lane change is under way.
+# 2 both: white for a turn signal, ClusterHudLaneChangeColor's colour once openpilot's lane change is under way.
 CLUSTER_LANE_CHANGE_TRIGGER_PARAM = "ClusterHudLaneChangeEffectTrigger"
 CLUSTER_LANE_CHANGE_TRIGGER_SIGNAL = 0
 CLUSTER_LANE_CHANGE_TRIGGER_LANE_CHANGE = 1
 CLUSTER_LANE_CHANGE_TRIGGER_BOTH = 2
 CLUSTER_LANE_CHANGE_TRIGGER_DEFAULT = CLUSTER_LANE_CHANGE_TRIGGER_LANE_CHANGE
+# ClusterHudLaneChangeColor: that colour (asked for, 2026-12-15, in place of the engaged wash's green): 0 yellow #FAFF51
+# (the default), 1 blue #38BDF8, 2 orange #FABB1A.
+CLUSTER_LANE_CHANGE_COLOR_PARAM = "ClusterHudLaneChangeColor"
+CLUSTER_LANE_CHANGE_COLOR_YELLOW = 0
+CLUSTER_LANE_CHANGE_COLOR_BLUE = 1
+CLUSTER_LANE_CHANGE_COLOR_ORANGE = 2
+CLUSTER_LANE_CHANGE_COLOR_DEFAULT = CLUSTER_LANE_CHANGE_COLOR_YELLOW
 CLUSTER_RADAR_INFO_NONE = 0
 CLUSTER_RADAR_INFO_VEHICLE_SPEED = 1
 CLUSTER_RADAR_INFO_VEHICLE_SPEED_DISTANCE = 2
@@ -378,6 +385,12 @@ def normalize_cluster_lane_change_trigger(value: object) -> int:
     anything else is the default, 1."""
     return _normalize_choice(value, (CLUSTER_LANE_CHANGE_TRIGGER_SIGNAL, CLUSTER_LANE_CHANGE_TRIGGER_LANE_CHANGE,
                                      CLUSTER_LANE_CHANGE_TRIGGER_BOTH), CLUSTER_LANE_CHANGE_TRIGGER_DEFAULT)
+
+
+def normalize_cluster_lane_change_color(value: object) -> int:
+    """ClusterHudLaneChangeColor as 0 (yellow), 1 (blue) or 2 (orange); anything else is the default, 0."""
+    return _normalize_choice(value, (CLUSTER_LANE_CHANGE_COLOR_YELLOW, CLUSTER_LANE_CHANGE_COLOR_BLUE,
+                                     CLUSTER_LANE_CHANGE_COLOR_ORANGE), CLUSTER_LANE_CHANGE_COLOR_DEFAULT)
 
 
 def cluster_display_shows_events(mode: int) -> bool:

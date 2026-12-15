@@ -19,8 +19,8 @@ wash along the bottom, a blind spot an orange "horizon" wash on its side, and op
 signal alone) an "ambient" curtain along the top half on its side, white. Signalling into an occupied blind spot (a
 turn signal is enough) turns both red and pulses them every 1.3 s.
 ClusterHudLaneChangeEffectTrigger picks when that effect runs: 0 while a turn signal is on, 1 only during openpilot's
-lane change (the default), 2 both, white for a turn signal and green (the engaged wash's) during openpilot's lane
-change. ClusterHudLaneChangeEffect 1 swaps the curtain for the design's "shooting star": a glowing head flies out from the
+lane change (the default), 2 both, white for a turn signal and ClusterHudLaneChangeColor's colour (yellow, blue or
+orange) during openpilot's lane change. ClusterHudLaneChangeEffect 1 swaps the curtain for the design's "shooting star": a glowing head flies out from the
 centre along the top edge with a tapered tail, shedding sparks. At the HUD's 10 FPS the head jumps up to ~190 px a
 frame, so the tail also covers the stretch it swept since the last frame and the sparks are spread along it.
 
@@ -54,7 +54,11 @@ BG: Color = (6, 9, 15, 255)
 WHITE: Color = (255, 255, 255, 255)
 ACCENT: Color = WHITE                      # theme "white"
 LANE_CHANGE: Color = WHITE                 # the lane change effect: white (asked for, not the theme colour)
-LANE_CHANGE_AUTO: Color = (116, 255, 108, 255)   # trigger 2's openpilot lane change: the engaged wash's green
+# trigger 2's openpilot lane change, by ClusterHudLaneChangeColor (asked for, 2026-12-15; was the engaged wash's green)
+LANE_CHANGE_YELLOW: Color = (250, 255, 81, 255)    # #FAFF51, 0 (the default)
+LANE_CHANGE_BLUE: Color = (56, 189, 248, 255)      # #38BDF8, 1
+LANE_CHANGE_ORANGE: Color = (250, 187, 26, 255)    # #FABB1A, 2
+LANE_CHANGE_AUTO_COLORS: tuple[Color, ...] = (LANE_CHANGE_YELLOW, LANE_CHANGE_BLUE, LANE_CHANGE_ORANGE)
 TEXT_MUTED: Color = (255, 255, 255, 166)   # rgba(255,255,255,0.65)
 OVERSPEED: Color = (255, 92, 108, 255)     # #FF5C6C
 DANGER: Color = (239, 68, 68, 255)         # #EF4444
@@ -120,8 +124,8 @@ LANE_EFFECT_AMBIENT = 0
 LANE_EFFECT_SHOOTING_STAR = 1
 LANE_TRIGGER_SIGNAL = 0          # ClusterHudLaneChangeEffectTrigger: a turn signal (or openpilot's lane change), white
 LANE_TRIGGER_LANE_CHANGE = 1     # openpilot's lane change under way only, white (the default)
-LANE_TRIGGER_BOTH = 2            # a turn signal white, openpilot's lane change under way green
-LANE_COLOR_FADE_S = 0.25         # trigger 2: white <-> green as openpilot's lane change starts or ends
+LANE_TRIGGER_BOTH = 2            # a turn signal white, openpilot's lane change under way in its own colour
+LANE_COLOR_FADE_S = 0.25         # trigger 2: white <-> that colour as openpilot's lane change starts or ends
 # The shooting star (the design's lcEffect 'shooting'), in design px along the top edge from the centre.
 STAR_LOOP_RATE = 0.95     # loops a second
 STAR_TRAVEL = 1120.0      # over a loop, with an ease-out; past the panel edge so the head leaves the screen
@@ -411,6 +415,13 @@ def lane_change_side(state: ClusterUiState) -> str | None:
   return None
 
 
+def lane_change_auto_color(state: ClusterUiState) -> Color:
+  """ClusterHudLaneChangeColor's colour (trigger 2 during openpilot's lane change); an unknown value is yellow."""
+  choice = getattr(state, "lane_change_color", 0)
+  return LANE_CHANGE_AUTO_COLORS[choice] if isinstance(choice, int) and 0 <= choice < len(LANE_CHANGE_AUTO_COLORS) \
+    else LANE_CHANGE_YELLOW
+
+
 @dataclass(frozen=True, slots=True)
 class Layout3View:
   t: float                         # monotonic seconds, for the marquee and the pulse
@@ -428,7 +439,7 @@ class Layout3View:
   star_sweep: float = 0.0          # how far the head moved since the last frame (the tail covers it too)
   sparks: tuple[tuple[float, float, float, float], ...] = field(default=())   # (x, y, radius, life)
   signal_side: str | None = None   # the side signalled to (a turn signal or the lane change), for the collision bar
-  lane_color: Color = LANE_CHANGE  # the effect's colour: white, or trigger 2's green during openpilot's lane change
+  lane_color: Color = LANE_CHANGE  # the effect's colour: white, or trigger 2's colour during openpilot's lane change
 
 
 class Layout3Animator:
@@ -520,7 +531,7 @@ class Layout3Animator:
                        self._bsd[0], self._bsd[1], self._engage, self._sign, self._sign_alpha,
                        lane_effect=effect, star_travel=star_travel(self._phase), star_sweep=self._sweep,
                        sparks=tuple((sp.x, sp.y, sp.size, sp.life) for sp in self._sparks), signal_side=self._signal,
-                       lane_color=mix(LANE_CHANGE, LANE_CHANGE_AUTO, self._auto))
+                       lane_color=mix(LANE_CHANGE, lane_change_auto_color(state), self._auto))
 
   def _step_star(self, previous: float, dt: float) -> None:
     """Move the sparks and shed new ones along the stretch the head swept this frame, each already aged by the part

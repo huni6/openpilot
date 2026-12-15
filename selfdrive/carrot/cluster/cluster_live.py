@@ -9,9 +9,10 @@ import time
 from pathlib import Path
 from typing import Any
 
-from cluster_config import (BLUE, CLUSTER_LANE_CHANGE_EFFECT_PARAM, CLUSTER_LANE_CHANGE_TRIGGER_PARAM,
-                            DEFAULT_LANE_WIDTH_M, MAX_SPEED_KPH, SHOW_PLOT_MODE_PARAM,
-                            normalize_cluster_lane_change_effect, normalize_cluster_lane_change_trigger)
+from cluster_config import (BLUE, CLUSTER_LANE_CHANGE_COLOR_PARAM, CLUSTER_LANE_CHANGE_EFFECT_PARAM,
+                            CLUSTER_LANE_CHANGE_TRIGGER_PARAM, DEFAULT_LANE_WIDTH_M, MAX_SPEED_KPH, SHOW_PLOT_MODE_PARAM,
+                            normalize_cluster_lane_change_color, normalize_cluster_lane_change_effect,
+                            normalize_cluster_lane_change_trigger)
 from cluster_models import (
     ClusterUiState,
     DebugPlotSnapshot,
@@ -1001,8 +1002,9 @@ class OpenpilotLiveSource:
         return replace(state, safety_sign_type=kind, safety_sign_distance_m=distance_m, safety_sign_limit_kph=limit_kph)
 
     def _with_lane_change_effect(self, state: ClusterUiState) -> ClusterUiState:
-        """ClusterHudLaneChangeEffect and ClusterHudLaneChangeEffectTrigger for layout 3 (display only), re-read every
-        second so a change shows at once. Each falls back to its default on its own (a params build without a key)."""
+        """ClusterHudLaneChangeEffect, ClusterHudLaneChangeEffectTrigger and ClusterHudLaneChangeColor for layout 3
+        (display only), re-read every second so a change shows at once. Each falls back to its default on its own (a
+        params build without a key)."""
         now = time.monotonic()
         cached = getattr(self, "_lane_change_effect_cache", None)
         if cached is None or now - cached[0] >= 1.0:
@@ -1016,11 +1018,13 @@ class OpenpilotLiveSource:
                 except Exception:
                     return None
             cached = (now, normalize_cluster_lane_change_effect(read(CLUSTER_LANE_CHANGE_EFFECT_PARAM)),
-                      normalize_cluster_lane_change_trigger(read(CLUSTER_LANE_CHANGE_TRIGGER_PARAM)))
+                      normalize_cluster_lane_change_trigger(read(CLUSTER_LANE_CHANGE_TRIGGER_PARAM)),
+                      normalize_cluster_lane_change_color(read(CLUSTER_LANE_CHANGE_COLOR_PARAM)))
             self._lane_change_effect_cache = cached
-        if cached[1] == state.lane_change_effect and cached[2] == state.lane_change_trigger:
+        if (cached[1], cached[2], cached[3]) == (state.lane_change_effect, state.lane_change_trigger,
+                                                 state.lane_change_color):
             return state
-        return replace(state, lane_change_effect=cached[1], lane_change_trigger=cached[2])
+        return replace(state, lane_change_effect=cached[1], lane_change_trigger=cached[2], lane_change_color=cached[3])
 
     def _speed_safety_factor(self) -> float:
         """AutoNaviSpeedSafetyFactor (percent) as a factor, re-read every 5 s."""

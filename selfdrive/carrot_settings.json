@@ -525,6 +525,7 @@
                 "ClusterHudDisplayMode",
                 "ClusterHudLaneChangeEffect",
                 "ClusterHudLaneChangeEffectTrigger",
+                "ClusterHudLaneChangeColor",
                 "ClusterHudTheme"
               ]
             },
@@ -3181,16 +3182,32 @@
       "group": "외부 HUD",
       "name": "ClusterHudLaneChangeEffectTrigger",
       "title": "외부 HUD 차선변경 효과 시점(1)",
-      "descr": "새 계기판(표시 모드 3)에서 차선변경 효과(모양은 '외부 HUD 차선변경 효과')가 나오는 때\n0: 깜빡이 점멸시(깜빡이를 켜 두는 동안, 흰색)\n1: 차선변경시(콤마가 자동으로 차선을 넘어가는 동안만, 흰색)\n2: 깜빡이는 흰색, 자동 차선변경은 초록색(깜빡이만 켜면 흰색, 콤마가 넘어가기 시작하면 초록색)",
+      "descr": "새 계기판(표시 모드 3)에서 차선변경 효과(모양은 '외부 HUD 차선변경 효과')가 나오는 때\n0: 깜빡이 점멸시(깜빡이를 켜 두는 동안, 흰색)\n1: 차선변경시(콤마가 자동으로 차선을 넘어가는 동안만, 흰색)\n2: 깜빡이는 흰색, 자동 차선변경은 색(깜빡이만 켜면 흰색, 콤마가 넘어가기 시작하면 '외부 HUD 차선변경 색'에서 고른 색)",
       "egroup": "CLUSTER HUD",
       "etitle": "External HUD Lane Change Effect Timing(1)",
-      "edescr": "When the new cluster (display mode 3) runs the lane change effect (its look: 'External HUD Lane Change Effect')\n0: Turn signal (while a turn signal is on, white)\n1: Lane change (only while openpilot is changing lanes, white)\n2: Both (white for a turn signal alone, green once openpilot starts changing lanes)",
+      "edescr": "When the new cluster (display mode 3) runs the lane change effect (its look: 'External HUD Lane Change Effect')\n0: Turn signal (while a turn signal is on, white)\n1: Lane change (only while openpilot is changing lanes, white)\n2: Both (white for a turn signal alone, the colour from 'External HUD Lane Change Colour' once openpilot starts changing lanes)",
       "cgroup": "外部 HUD",
       "ctitle": "外部 HUD 变道效果时机(1)",
-      "cdescr": "新仪表盘(显示模式 3)显示变道效果的时机(样式见'外部 HUD 变道效果')\n0: 转向灯(打开转向灯期间,白色)\n1: 变道(仅在 openpilot 自动变道期间,白色)\n2: 两者(仅打转向灯时为白色,openpilot 开始变道后为绿色)",
+      "cdescr": "新仪表盘(显示模式 3)显示变道效果的时机(样式见'外部 HUD 变道效果')\n0: 转向灯(打开转向灯期间,白色)\n1: 变道(仅在 openpilot 自动变道期间,白色)\n2: 两者(仅打转向灯时为白色,openpilot 开始变道后为'外部 HUD 变道颜色'所选颜色)",
       "min": 0,
       "max": 2,
       "default": 1,
+      "unit": 1
+    },
+    {
+      "group": "외부 HUD",
+      "name": "ClusterHudLaneChangeColor",
+      "title": "외부 HUD 차선변경 색(1)",
+      "descr": "새 계기판(표시 모드 3)에서 '외부 HUD 차선변경 효과 시점'이 2일 때, 콤마가 자동으로 차선을 넘어가는 동안의 효과 색(깜빡이만 켰을 때는 흰색 그대로)\n0: 노란색(#FAFF51)\n1: 파란색(#38BDF8)\n2: 주황색(#FABB1A)",
+      "egroup": "CLUSTER HUD",
+      "etitle": "External HUD Lane Change Colour(1)",
+      "edescr": "The effect's colour on the new cluster (display mode 3) while openpilot is changing lanes, with 'External HUD Lane Change Effect Timing' at 2 (a turn signal alone stays white)\n0: Yellow (#FAFF51)\n1: Blue (#38BDF8)\n2: Orange (#FABB1A)",
+      "cgroup": "外部 HUD",
+      "ctitle": "外部 HUD 变道颜色(1)",
+      "cdescr": "新仪表盘(显示模式 3)在'外部 HUD 变道效果时机'为 2 时,openpilot 自动变道期间效果的颜色(仅打转向灯时仍为白色)\n0: 黄色(#FAFF51)\n1: 蓝色(#38BDF8)\n2: 橙色(#FABB1A)",
+      "min": 0,
+      "max": 2,
+      "default": 0,
       "unit": 1
     },
     {

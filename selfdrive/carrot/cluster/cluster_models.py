@@ -251,8 +251,10 @@ class ClusterUiState:
     # ClusterHudLaneChangeEffect for layout 3: 0 the ambient curtain, 1 the shooting star (the default)
     lane_change_effect: int = 1
     # ClusterHudLaneChangeEffectTrigger for layout 3: 0 a turn signal, 1 openpilot's lane change (the default), 2 both
-    # (a turn signal white, openpilot's lane change green)
+    # (a turn signal white, openpilot's lane change in ClusterHudLaneChangeColor's colour)
     lane_change_trigger: int = 1
+    # ClusterHudLaneChangeColor for layout 3, that colour: 0 yellow (the default), 1 blue, 2 orange
+    lane_change_color: int = 0
     debug_ui_visible: bool = False
     center_clock_text: str | None = None
     planned_speed_kph: float | None = None
