@@ -17,11 +17,18 @@ YELLOW_LANE_COLOR = 2  # Hyundai lane color: 0 none, 1 white, 2 yellow, 3 blue
 # Hyundai lane type: 0 dashed, 1 solid, 2 undecided, 3 road edge, 4/5/6 DLM inner solid/dashed/undecided,
 # 7 Botts dots, 8 barrier. A road edge or a barrier is not a lane line, so it still blocks.
 BOUNDARY_LANE_TYPES = (3, 8)
+# Right-hand traffic (Korea, China, the US: carrot's ko/zh/en users): a yellow centre line, with oncoming
+# traffic beyond it, is only ever on the car's left. The camera's colour is not reliable enough to trust a
+# yellow line on the right: an EV6 at 96 km/h on a highway at night (2026-12-14 21:25) read the white dashed
+# line to its right as yellow dashed for 20 s while the lane there was clear (3.3 m wide, road edge 5-6 m
+# off) and the left line read white, and two blinkers came to nothing.
+YELLOW_BLOCKS_SIDES = ("left",)
 
 
 def line_allows_lane_change(side: SideState) -> bool:
-  # A yellow (centre) line, a road edge or a barrier blocks; solid versus dashed does not matter.
-  return side.lane_line_info_raw // 10 != YELLOW_LANE_COLOR and side.lane_line_info_mod not in BOUNDARY_LANE_TYPES
+  # A yellow (centre) line on the oncoming side, a road edge or a barrier blocks; solid versus dashed does not.
+  yellow_blocks = side.name in YELLOW_BLOCKS_SIDES and side.lane_line_info_raw // 10 == YELLOW_LANE_COLOR
+  return not yellow_blocks and side.lane_line_info_mod not in BOUNDARY_LANE_TYPES
 
 
 class DesireHelper:
@@ -204,7 +211,7 @@ class DesireHelper:
 
     # compute available (include BSD+object)
     # The camera's solid/dashed line type no longer blocks a lane change, whatever LaneLineCheck says;
-    # only a yellow (centre) line does.
+    # only a yellow (centre) line on the left, a road edge or a barrier does.
     left_line_ok = line_allows_lane_change(self.left)
     right_line_ok = line_allows_lane_change(self.right)
     self.left.compute_lane_change_available(lane_line_info_lt_20=left_line_ok, ignore_bsd=ignore_bsd)

@@ -1,6 +1,7 @@
 """The camera's solid/dashed line type no longer blocks a driver's lane change.
 
-A yellow (centre) line, a road edge or a barrier still blocks, and a navigation (ATC) lane change,
+A yellow (centre) line on the left, a road edge or a barrier still blocks (a yellow line on the right does
+not: right-hand traffic has no centre line there), and a navigation (ATC) lane change,
 which starts without the driver, still waits for a dashed line.
 """
 from types import SimpleNamespace
@@ -98,9 +99,26 @@ def test_white_line_type_never_blocks_the_driver(monkeypatch, side, lane_line_ch
 
 @pytest.mark.parametrize("lane_line_check", [0, 1])
 @pytest.mark.parametrize("kind", [SOLID, DASHED])
-def test_yellow_line_still_blocks(monkeypatch, lane_line_check, kind):
+def test_yellow_line_on_the_left_still_blocks(monkeypatch, lane_line_check, kind):
   helper = driver_lane_change(monkeypatch, lane_line_check, "left", lane_line(YELLOW, kind))
   assert not helper.lane_change_available_left
+  assert helper.lane_change_state == LaneChangeState.preLaneChange
+
+
+@pytest.mark.parametrize("lane_line_check", [0, 1, 2])
+@pytest.mark.parametrize("kind", [SOLID, DASHED, 4])
+def test_yellow_line_on_the_right_does_not_block(monkeypatch, lane_line_check, kind):
+  """Right-hand traffic: a yellow line on the right is not a centre line. The EV6 log 261214_2125 read the white
+  dashed line right of it as yellow dashed (20) or yellow DLM solid (24) on a highway at night."""
+  helper = driver_lane_change(monkeypatch, lane_line_check, "right", lane_line(YELLOW, kind))
+  assert helper.lane_change_available_right
+  assert helper.lane_change_state == LaneChangeState.laneChangeStarting
+
+
+@pytest.mark.parametrize("kind", [ROAD_EDGE, BARRIER])
+def test_yellow_road_edge_or_barrier_on_the_right_still_blocks(monkeypatch, kind):
+  helper = driver_lane_change(monkeypatch, 0, "right", lane_line(YELLOW, kind))
+  assert not helper.lane_change_available_right
   assert helper.lane_change_state == LaneChangeState.preLaneChange
 
 
@@ -137,9 +155,12 @@ def test_navigation_lane_change_still_waits_for_a_dashed_line(monkeypatch, lane_
 
 
 def test_line_allows_lane_change_ignores_solid_or_dashed():
-  side = dh.SideState("left")
+  left, right = dh.SideState("left"), dh.SideState("right")
   for kind in range(9):
-    side.update_lane_line_info(lane_line(WHITE, kind))
-    assert dh.line_allows_lane_change(side) == (kind not in (ROAD_EDGE, BARRIER))
-    side.update_lane_line_info(lane_line(YELLOW, kind))
-    assert not dh.line_allows_lane_change(side)
+    for side in (left, right):
+      side.update_lane_line_info(lane_line(WHITE, kind))
+      assert dh.line_allows_lane_change(side) == (kind not in (ROAD_EDGE, BARRIER))
+    left.update_lane_line_info(lane_line(YELLOW, kind))
+    assert not dh.line_allows_lane_change(left)
+    right.update_lane_line_info(lane_line(YELLOW, kind))
+    assert dh.line_allows_lane_change(right) == (kind not in (ROAD_EDGE, BARRIER))
