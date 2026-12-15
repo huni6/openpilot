@@ -12,14 +12,19 @@ road ahead for the HDA ECU (ADASIS v2 style, 8-byte frames):
 
 This follows carrot-wip's VehicleNaviCanControl (ajouatom, 2026-09-13, checked on its drive logs), kept apart from
 the control path: each camera profile becomes an absolute point (odometer + offset) and the odometer counts it down;
-the current warning takes the nearest camera of its limit between 30 m behind and the warning's own virtual endpoint
-(limit times 6 m from where it started) plus 40 m, so a later camera of the same limit is never borrowed; the warning's
-end retires it. A recalculation drops the rest and any profile sent at or before it; a new route path drops the
+the current warning takes the nearest camera of its limit between 30 m behind and a window fixed where the warning
+started, so a camera far beyond (a section's end, 2 km on) is not borrowed; the warning's end retires it.
+carrot-wip's window is its virtual distance (the limit times 6 m) plus 40 m, which an EV6's head unit outruns
+(2026-12-14 logs): it warned of a 100 km/h highway camera 1092 m ahead (640 m window: no distance) and of a 50 km/h
+city one 338 m ahead (340 m: matched by 2 m). It warns about 300 m ahead in town and 1 km on a highway, and its
+profiles run 30-40 m long, so the window is the warning lead below (at least the virtual distance) plus 80 m.
+Once the matched camera is passed while the warning lasts (a section, or the next camera right after), the window
+starts again from there. A recalculation drops the rest and any profile sent at or before it; a new route path drops the
 cameras of the old one. On a controlled-access road (0x4A3 LinkClass 1-3) a 30 km/h warning or camera is not one, as
 carrot-wip has it. Until a profile matches there is no distance (0). Past the matched camera it is 0 again while the
-warning lasts: carrot-wip holds 1 m there to keep slowing down, but a section enforcement keeps the warning on for
-kilometres past its first camera, and a HUD reading 1 m all that way is wrong. (carrot-wip also saw these offsets
-point 30-40 m past the camera on some cars: the number may run that much long.)
+warning lasts, unless the new window finds the next one: carrot-wip holds 1 m there to keep slowing down, but a
+section enforcement keeps the warning on for kilometres past its first camera, and a HUD reading 1 m all that way is
+wrong. (The 30-40 m long offsets mean the number may run that much long.)
 """
 import math
 from dataclasses import dataclass
@@ -30,8 +35,11 @@ PROFILE_TYPE_ALERT_SPOT = 16
 CAMERA_KINDS = (0, 1, 2)
 MAX_EVENT_DISTANCE = 2500.0      # m; farther profiles are ignored (carrot-wip)
 PASSED_EVENT_DISTANCE = 30.0     # m behind before a camera is forgotten
-CAMERA_MATCH_MARGIN = 40.0       # m past the warning's virtual endpoint
+CAMERA_MATCH_MARGIN = 80.0       # m past the warning lead (profiles run 30-40 m long, plus odometer drift)
 VIRTUAL_DISTANCE_TIME = 6.0      # carrot's virtual distance: the limit (km/h) times this, in m
+CITY_WARNING_LEAD = 600.0        # m; the head unit warns ~300 m ahead in town (2026-12-14, EV6), 500 m as some set it
+HIGHWAY_WARNING_LEAD = 1500.0    # m; ~1 km ahead on a highway (2026-12-14, EV6), with room for a longer setting
+HIGHWAY_LIMIT_KPH = 80.0         # this limit or a controlled-access road (LinkClass 1-3) counts as a highway
 SAME_EVENT_DISTANCE = 20.0       # m; a repeat of a camera already held refreshes it
 MAX_EVENTS = 32
 PATH_INDEX_NONE = 63
@@ -108,6 +116,12 @@ def route_segment(raw: int) -> tuple[int, int] | None:
   return (raw >> 13) & 0x3F, (raw >> 22) & 0x3
 
 
+def warning_lead(limit_kph: float, on_controlled_access: bool) -> float:
+  """How far ahead (m) the head unit may have started warning of a camera of this limit."""
+  highway = on_controlled_access or limit_kph >= HIGHWAY_LIMIT_KPH
+  return max(limit_kph * VIRTUAL_DISTANCE_TIME, HIGHWAY_WARNING_LEAD if highway else CITY_WARNING_LEAD)
+
+
 def controlled_access(link_class) -> bool:
   try:
     return int(link_class) in CONTROLLED_ACCESS_LINK_CLASSES
@@ -177,11 +191,18 @@ class NaviCameraDistance:
     if abs(limit_kph - self.warning_limit) >= 0.5:
       self._end_warning()
       self.warning_limit = limit_kph
-      self.warning_end = odometer + limit_kph * VIRTUAL_DISTANCE_TIME
+      self.warning_end = odometer + warning_lead(limit_kph, on_controlled_access)
+    behind = odometer - PASSED_EVENT_DISTANCE
+    if self.matched is not None and self.matched.target <= odometer:
+      # passed while the warning lasts: the next camera of this limit gets a window of its own from here
+      self.cameras = [camera for camera in self.cameras if camera is not self.matched]
+      self.matched = None
+      self.warning_end = odometer + warning_lead(limit_kph, on_controlled_access)
+      behind = odometer
     if self.matched is None:
       end = (self.warning_end if self.warning_end is not None else odometer) + CAMERA_MATCH_MARGIN
       candidates = [camera for camera in self.cameras if abs(camera.limit_kph - limit_kph) < 0.5 and
-                    odometer - PASSED_EVENT_DISTANCE <= camera.target <= end]
+                    behind <= camera.target <= end]
       self.matched = min(candidates, key=lambda camera: camera.target, default=None)
     if self.matched is None:
       return 0.0

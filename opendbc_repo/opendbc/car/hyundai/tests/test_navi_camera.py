@@ -7,9 +7,10 @@ import types
 
 import pytest
 
-from opendbc.car.hyundai.navi_camera import (NaviCameraDistance, camera_profile, camera_warning, controlled_access,
+from opendbc.car.hyundai.navi_camera import (CAMERA_MATCH_MARGIN, CITY_WARNING_LEAD, HIGHWAY_WARNING_LEAD,
+                                             NaviCameraDistance, camera_profile, camera_warning, controlled_access,
                                              navi_frames, raw_from_bytes, register_navi_messages, route_segment,
-                                             VIRTUAL_DISTANCE_TIME)
+                                             warning_lead)
 
 ALERT_SPOT = 16
 _clock = itertools.count(1_000_000_000, 10_000_000)
@@ -90,12 +91,51 @@ def test_a_camera_seen_before_the_warning_is_used():
   assert nav.update(500.0, True, 80.0) == 400.0
 
 
-def test_a_later_camera_of_the_same_limit_is_not_borrowed():
-  """Only up to the warning's virtual endpoint (limit x 6 m from its start) plus 40 m."""
+def test_a_camera_beyond_the_warnings_window_is_not_borrowed():
+  """Only up to the warning lead from where the warning started plus the margin: not a section's end 2 km on."""
   nav = NaviCameraDistance()
-  end = 60 * VIRTUAL_DISTANCE_TIME
-  assert nav.update(0.0, True, 60.0, stamped(camera(60, int(end) + 60))) == 0.0
-  assert nav.update(0.0, True, 60.0, stamped(camera(60, int(end) + 30))) == end + 30
+  end = CITY_WARNING_LEAD + CAMERA_MATCH_MARGIN
+  assert nav.update(0.0, True, 60.0, stamped(camera(60, int(end) + 20))) == 0.0
+  assert nav.update(0.0, True, 60.0, stamped(camera(60, int(end) - 10))) == end - 10
+  nav = NaviCameraDistance()
+  assert nav.update(0.0, True, 100.0, stamped(camera(100, 1994)), on_controlled_access=True) == 0.0, \
+    "a highway camera 2 km on (a section's end in carrot-wip's log)"
+
+
+def test_the_warning_lead():
+  assert warning_lead(50, False) == CITY_WARNING_LEAD == 600.0
+  assert warning_lead(100, False) == warning_lead(60, True) == HIGHWAY_WARNING_LEAD == 1500.0, \
+    "80 km/h and up, or a controlled-access road"
+  assert warning_lead(255, True) == 255 * 6, "never under carrot's virtual distance"
+
+
+def test_logged_ev6_highway_warning_1092_m_ahead():
+  """261214_2122 (EV6, LinkClass 1): 0x150 at 1994 m (path 8) 32.8 s before the 100 km/h warning; the camera was then
+  1092 m ahead, past carrot-wip's 640 m window, so the HUD showed no distance."""
+  nav = NaviCameraDistance()
+  nav.update(0.0, False, 100.0, stamped(camera(100, 1994, kind=0, path_index=8)), on_controlled_access=True)
+  nav.update(902.0, False, 100.0, segments=stamped(segment(8, 0)), on_controlled_access=True)
+  assert nav.update(902.0, True, 100.0, on_controlled_access=True) == 1092.0
+  assert nav.update(1302.0, True, 100.0, on_controlled_access=True) == 692.0
+
+
+def test_logged_ev6_city_warning_338_m_ahead():
+  """261214_2132 (EV6, LinkClass 0): the 50 km/h warning started with the camera 338 m ahead (300 m plus the long
+  offset); carrot-wip's 340 m window took it by 2 m, now with room to spare."""
+  nav = NaviCameraDistance()
+  nav.update(0.0, False, 50.0, stamped(camera(50, 900)))
+  assert nav.update(562.0, True, 50.0) == 338.0
+  nav = NaviCameraDistance()
+  nav.update(0.0, False, 50.0, stamped(camera(50, 900)))
+  assert nav.update(500.0, True, 50.0) == 400.0, "a head unit set to warn earlier still matches"
+
+
+def test_after_passing_a_camera_the_warning_can_take_the_next_one():
+  nav = NaviCameraDistance()
+  assert nav.update(0.0, True, 60.0, stamped(camera(60, 300), camera(60, 800))) == 300.0
+  assert nav.update(299.5, True, 60.0) == 1.0
+  assert nav.update(305.0, True, 60.0) == 495.0, "passed with the warning still on: the next camera, 495 m on"
+  assert nav.update(810.0, True, 60.0) == 0.0, "and past that one, none"
 
 
 def test_another_limit_is_not_this_warning():
