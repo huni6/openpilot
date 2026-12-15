@@ -4,6 +4,13 @@
   "notes": [
     {
       "commits": [
+        "db3f1bb9"
+      ],
+      "ko": "외부 HUD 새 계기판(표시 모드 3)에서 콤마가 자동으로 차선을 바꾸는 동안의 효과 색을 당근웹에서 고를 수 있습니다. 설정 › 화면 › 외부 HUD › 기본의 '외부 HUD 차선변경 색'에서 노란색(기본), 파란색, 주황색 중에 고릅니다. '외부 HUD 차선변경 효과 시점'이 2일 때 적용되고, 깜빡이만 켰을 때는 예전처럼 흰색입니다. 예전 초록색 대신 이 색이 나옵니다.",
+      "en": "Carrot Web can now pick the colour of the external HUD new cluster's (display mode 3) effect while openpilot changes lanes: 'External HUD Lane Change Colour' under Settings › Display › External HUD › Basic, yellow (the default), blue or orange. It applies with 'External HUD Lane Change Effect Timing' at 2, in place of the old green; a turn signal alone stays white."
+    },
+    {
+      "commits": [
         "1083f953",
         "897021b6",
         "c54be1bd"
