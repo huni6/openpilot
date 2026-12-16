@@ -33,6 +33,10 @@ class Stop(Exception):
   pass
 
 
+class Superseded(Exception):
+  """The user selected another model (or the same one again) while this one was being prepared."""
+
+
 class StepError(Exception):
   def __init__(self, code: str, detail: str):
     super().__init__(detail)
@@ -64,6 +68,11 @@ def compile_core_available() -> bool:
     return False
 
 
+def _request_key() -> tuple[str, int]:
+  request = im.read_json(im.request_path())
+  return (str(request.get("id")), int(request.get("token") or 0))
+
+
 def sha256_file(path: Path) -> str:
   h = hashlib.sha256()
   with path.open("rb") as f:
@@ -88,6 +97,7 @@ class Manager:
     self.stopping = False
     self.last_status_write = 0.0
     self.retry_at: dict[int, float] = {}
+    self.working: tuple[str, int] | None = None  # (model id, request token) being prepared
 
   # --- state -----------------------------------------------------------------------------------------------
   @property
@@ -97,18 +107,21 @@ class Manager:
     return self._cameras
 
   def onroad(self) -> bool:
+    """Unknown counts as on: the manager only works while the car is known to be parked."""
     if self.params is None:
-      return False
+      return True
     try:
       return bool(self.params.get_bool("IsOnroad"))
     except Exception:
-      return False
+      return True
 
   def check_continue(self) -> None:
     if self.stopping:
       raise Stop()
     if self.onroad():
       raise StepError("waiting_offroad", "ignition on")
+    if self.working is not None and self.working != _request_key():
+      raise Superseded()
 
   def status(self, model: im.InternalModel, token: int, phase: str, force: bool = True, **extra: Any) -> None:
     now = time.monotonic()
@@ -143,7 +156,7 @@ class Manager:
 
     try:
       path = _download_model(manifest, im.model_dir(model), progress_callback=progress, phase_callback=phase)
-    except (Stop, StepError):
+    except (Stop, StepError, Superseded):
       raise
     except OSError as e:
       text = str(e)
@@ -209,7 +222,7 @@ class Manager:
     # Stopped or the ignition turned on while it ran: keep nothing half-finished.
     try:
       self.check_continue()
-    except (Stop, StepError):
+    except (Stop, StepError, Superseded):
       tmp.unlink(missing_ok=True)
       raise
     if code != 0:
@@ -262,6 +275,7 @@ class Manager:
     if not stamp:
       self.status(model, token, "error", error_code="build", detail="modeld build stamp missing")
       return
+    self.working = (model.id, token)
     try:
       self.check_continue()
       path = self.download(model, token)
@@ -270,9 +284,13 @@ class Manager:
       self.check_continue()
       self.compile(model, token, path, stamp)
       self.status(model, token, "ready")
+    except Superseded:
+      pass  # the next step prepares the new selection
     except StepError as e:
       self.retry_at[token] = time.monotonic() + NETWORK_RETRY_SECONDS
       self.status(model, token, "error", error_code=e.code, detail=e.detail[:500])
+    finally:
+      self.working = None
 
   def mark_paused(self) -> None:
     """Stopped mid-work (the manager stops this process when the car turns on): say it resumes when parked."""

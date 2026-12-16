@@ -3,6 +3,10 @@ import numpy as np
 import time
 
 
+class WarmupCameraUnavailable(RuntimeError):
+  """No camera buffer to warm up with: nothing about the model itself failed."""
+
+
 def warm_internal_model_from_camera(model, camera):
   # Synthetic inputs need one correctly allocated VisionIPC buffer, not a
   # synchronized live pair. The non-conflated extra stream can have an old
@@ -13,7 +17,7 @@ def warm_internal_model_from_camera(model, camera):
     if buf is not None:
       warm_internal_model(model, dict.fromkeys(model.vision_input_names, buf))
       return
-  raise RuntimeError('camera buffer unavailable for internal standby warmup')
+  raise WarmupCameraUnavailable('camera buffer unavailable for internal standby warmup')
 
 
 def warm_internal_model(model, bufs):

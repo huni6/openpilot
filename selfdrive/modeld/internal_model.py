@@ -356,7 +356,16 @@ def select_for_modeld(cam_w: int, cam_h: int, now: float | None = None) -> Selec
       return None
     problem = artifact_problem(model, cam_w, cam_h)
     if problem is not None:
-      _write_runtime(stock, model.sha256, False, 0, problem, now)
+      # A new artifact (compiled again after a build change, or for the first time) gets a fresh count. A camera
+      # mismatch leaves the same artifact, so a model blocked after crashing stays blocked until selected again.
+      previous = read_json(runtime_path())
+      unhealthy = 0
+      reason = problem
+      if problem == "camera" and previous.get("sha256") == model.sha256:
+        unhealthy = int(previous.get("unhealthy_starts") or 0) + (1 if previous.get("pending") or previous.get("loading") else 0)
+        if unhealthy >= MAX_UNHEALTHY_STARTS and previous.get("fallback_reason") in BLOCK_REASONS:
+          reason = previous["fallback_reason"]
+      _write_runtime(stock, model.sha256, False, unhealthy, reason, now)
       return None
     previous = read_json(runtime_path())
     same = previous.get("sha256") == model.sha256
@@ -469,8 +478,13 @@ def mark_clean_stop() -> None:
 
 
 def reset_runtime_block(model: InternalModel) -> None:
-  """A new selection by the user retries a model that was blocked after crashing."""
+  """A new selection by the user retries a model that was blocked after crashing. After a load failure the compiled
+  artifact itself may be broken (its size still matching), so it is compiled again first."""
   runtime = read_json(runtime_path())
-  if runtime.get("sha256") == model.sha256 and (runtime.get("pending") or runtime.get("unhealthy_starts")):
+  if runtime.get("sha256") != model.sha256:
+    return
+  if runtime.get("fallback_reason") == "load_failed":
+    compiled_path(model).unlink(missing_ok=True)
+  if runtime.get("pending") or runtime.get("unhealthy_starts"):
     runtime.update({"pending": False, "unhealthy_starts": 0})
     write_json(runtime_path(), runtime)

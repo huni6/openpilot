@@ -25,6 +25,16 @@ def _params_bool(params: Any | None, key: str) -> bool:
     return False
 
 
+def _parked(params: Any | None) -> bool:
+  """Known to be offroad and disengaged; unknown (no Params, a read error) is not parked."""
+  if params is None:
+    return False
+  try:
+    return not params.get_bool("IsOnroad") and not params.get_bool("IsEngaged")
+  except Exception:
+    return False
+
+
 def build_payload(params: Any | None = None) -> dict[str, Any]:
   requested = im.requested_model()
   status = im.read_json(im.status_path())
@@ -61,7 +71,7 @@ def build_payload(params: Any | None = None) -> dict[str, Any]:
     "onroad": onroad,
     "engaged": engaged,
     # only while parked: modeld reads the selection at its next start, the manager compiles only while offroad
-    "can_select": not onroad and not engaged,
+    "can_select": _parked(params),
   }
 
 
@@ -78,7 +88,7 @@ async def api_select(request: web.Request) -> web.Response:
   if model is None:
     return web.json_response({"ok": False, "error": "unknown model"}, status=400)
   params = _params()
-  if _params_bool(params, "IsOnroad") or _params_bool(params, "IsEngaged"):
+  if not _parked(params):
     return web.json_response({"ok": False, "error": "park and turn the ignition off before changing the driving model"},
                              status=409)
   im.reset_runtime_block(model)

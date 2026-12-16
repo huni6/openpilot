@@ -631,29 +631,52 @@ def test_a_normal_stop_while_loading_is_not_counted():
   assert im.read_json(im.runtime_path())["unhealthy_starts"] == 0
 
 
-def test_egpu_standby_warmup_failure_blocks_the_selected_model(monkeypatch):
+def _run_standby_warmup_block(monkeypatch, warm, selected):
   import ast
   import sys
   import types
-  im.write_request(CHEDDAR)
-  compile_ok(CHEDDAR)
-  selected = im.select_for_modeld(*CAM)
-  im.mark_loaded(selected)
+  from openpilot.selfdrive.modeld.internal_model_warmup import WarmupCameraUnavailable
   tree = ast.parse((Path(im.__file__).parent / "modeld.py").read_text())
   block = next(n for n in ast.walk(tree) if isinstance(n, ast.If) and isinstance(n.test, ast.Name)
                and n.test.id == "usbgpu_model_loaded" and any(isinstance(b, ast.ImportFrom) and b.module and
                b.module.endswith("internal_model_warmup") for b in n.body))
+  monkeypatch.setitem(sys.modules, "openpilot.selfdrive.modeld.internal_model_warmup",
+                      types.SimpleNamespace(warm_internal_model_from_camera=warm, WarmupCameraUnavailable=WarmupCameraUnavailable))
+  logged = []
+  scope = {"usbgpu_model_loaded": True, "internal_selected": selected, "internal_model": im,
+           "small_model": object(), "vipc_client_main": object(),
+           "cloudlog": types.SimpleNamespace(exception=lambda *a, **k: logged.append(a))}
+  exec(compile(ast.fix_missing_locations(ast.Module(body=[block], type_ignores=[])), "<warmup>", "exec"), scope)
+  return logged
+
+
+def test_egpu_standby_warmup_failure_blocks_the_selected_model(monkeypatch):
+  im.write_request(CHEDDAR)
+  compile_ok(CHEDDAR)
+  selected = im.select_for_modeld(*CAM)
+  im.mark_loaded(selected)
   def warm(model, client):
     assert im.read_json(im.runtime_path())["loading"] is True   # a native crash here would count
     raise RuntimeError("selected internal model output is not finite")
-  monkeypatch.setitem(sys.modules, "openpilot.selfdrive.modeld.internal_model_warmup",
-                      types.SimpleNamespace(warm_internal_model_from_camera=warm))
-  scope = {"usbgpu_model_loaded": True, "internal_selected": selected, "internal_model": im,
-           "small_model": object(), "vipc_client_main": object()}
   with pytest.raises(RuntimeError):
-    exec(compile(ast.fix_missing_locations(ast.Module(body=[block], type_ignores=[])), "<warmup>", "exec"), scope)
+    _run_standby_warmup_block(monkeypatch, warm, selected)
   assert im.select_for_modeld(*CAM) is None
   assert im.read_json(im.runtime_path())["fallback_reason"] == "runtime_failed"
+
+
+def test_egpu_standby_warmup_without_a_camera_frame_keeps_the_selected_model_and_the_egpu(monkeypatch):
+  from openpilot.selfdrive.modeld.internal_model_warmup import WarmupCameraUnavailable
+  im.write_request(CHEDDAR)
+  compile_ok(CHEDDAR)
+  selected = im.select_for_modeld(*CAM)
+  im.mark_loaded(selected)
+  def warm(model, client):
+    raise WarmupCameraUnavailable("camera buffer unavailable for internal standby warmup")
+  logged = _run_standby_warmup_block(monkeypatch, warm, selected)   # no raise: modeld keeps the eGPU model
+  runtime = im.read_json(im.runtime_path())
+  assert logged and runtime["loading"] is False and runtime["fallback_reason"] is None and runtime["unhealthy_starts"] == 0
+  im.mark_clean_stop()
+  assert im.select_for_modeld(*CAM) is not None
 
 
 def test_compile_core_needs_the_core_online_and_allowed(monkeypatch, tmp_path):
@@ -757,3 +780,123 @@ def test_large_constant_gathers_become_a_matmul_with_the_same_values(monkeypatch
     onnx.onnx_ops["Gather"](Tensor(x), [-2 * n] * 40, axis).numpy()   # out of range: rejected, as before
   ints, int_idx = Tensor(np.arange(12, dtype=np.int32)), list(range(-5, 7)) * 4   # integer data: tinygrad's own gather
   assert np.array_equal(onnx.onnx_ops["Gather"](ints, int_idx, 0).numpy(), orig(ints, int_idx, 0).numpy())
+
+
+# --- review fixes (2026-12-16) --------------------------------------------------------------------------------
+def test_a_camera_mismatch_keeps_a_crash_block_until_selected_again():
+  im.write_request(CHEDDAR)
+  compile_ok(CHEDDAR)
+  im.record_load_failure(im.select_for_modeld(*CAM))
+  compile_ok(CHEDDAR, cameras=((1928, 1208),))   # the same artifact read with another camera
+  assert im.select_for_modeld(*CAM) is None
+  compile_ok(CHEDDAR)
+  assert im.select_for_modeld(*CAM) is None
+  runtime = im.read_json(im.runtime_path())
+  assert runtime["fallback_reason"] == "load_failed" and runtime["unhealthy_starts"] == im.MAX_UNHEALTHY_STARTS
+
+
+def test_a_new_artifact_after_a_build_change_gets_a_fresh_try():
+  im.write_request(CHEDDAR)
+  compile_ok(CHEDDAR)
+  im.record_runtime_failure(im.select_for_modeld(*CAM))
+  compile_ok(CHEDDAR, stamp="stamp-0")
+  assert im.select_for_modeld(*CAM) is None and im.read_json(im.runtime_path())["fallback_reason"] == "stale_build"
+  compile_ok(CHEDDAR)   # compiled again for this build
+  assert im.select_for_modeld(*CAM) is not None
+
+
+def test_applying_a_model_again_after_a_load_failure_compiles_it_again():
+  im.write_request(CHEDDAR)
+  compile_ok(CHEDDAR)
+  im.record_load_failure(im.select_for_modeld(*CAM))
+  im.write_request(CHEDDAR)
+  im.reset_runtime_block(CHEDDAR)
+  assert im.artifact_problem(CHEDDAR, *CAM) == "not_compiled"   # the manager compiles it again
+  compile_ok(CHEDDAR)
+  assert im.select_for_modeld(*CAM) is not None
+
+
+def test_a_crash_block_is_retried_without_compiling_again():
+  im.write_request(CHEDDAR)
+  compile_ok(CHEDDAR)
+  im.record_runtime_failure(im.select_for_modeld(*CAM))
+  im.reset_runtime_block(CHEDDAR)
+  assert im.artifact_problem(CHEDDAR, *CAM) is None and im.select_for_modeld(*CAM) is not None
+
+
+def test_manager_drops_a_model_the_user_replaced_while_it_was_prepared(monkeypatch):
+  scarab = im.find("SCARAB")
+  im.write_request(scarab, now=1)
+  m = manager()
+  calls = []
+  def download(model, token):
+    calls.append(("download", model.id))
+    im.write_request(im.stock_model(), now=2)   # the user went back to the stock model meanwhile
+    m.check_continue()                          # as the download progress callback does
+    return im.onnx_path(model)
+  monkeypatch.setattr(m, "download", download)
+  monkeypatch.setattr(m, "validate", lambda *a: calls.append("validate"))
+  monkeypatch.setattr(m, "compile", lambda *a: calls.append("compile"))
+  m.step()
+  assert calls == [("download", "SCARAB")] and m.working is None
+  m.step()
+  assert im.read_json(im.status_path())["phase"] == "stock"
+
+
+@pytest.mark.parametrize("params", [None, type("Broken", (), {"get_bool": lambda self, key: 1 / 0})()])
+def test_manager_treats_an_unknown_ignition_as_on(params):
+  im.write_request(CHEDDAR)
+  m = imm.Manager(params, cameras=[CAM])
+  assert m.onroad() is True
+  with pytest.raises(imm.StepError):
+    m.check_continue()
+
+
+def _model_state_class():
+  """modeld.ModelState as written, without modeld's native imports; pickle/files are faked by the caller."""
+  import ast
+  import numpy as np
+  from tinygrad.tensor import Tensor
+  from openpilot.selfdrive.modeld import compile_modeld_state
+  from openpilot.selfdrive.modeld.compile_modeld import make_input_queues, WARP_INPUTS, POLICY_INPUTS
+  from openpilot.selfdrive.modeld.constants import ModelConstants
+  from openpilot.selfdrive.modeld.parse_model_outputs import Parser
+  from openpilot.system.camerad.cameras.nv12_info import get_nv12_info
+  tree = ast.parse((Path(im.__file__).parent / "modeld.py").read_text())
+  cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "ModelState")
+  scope = {"np": np, "Tensor": Tensor, "compile_modeld_state": compile_modeld_state, "make_input_queues": make_input_queues,
+           "WARP_INPUTS": WARP_INPUTS, "POLICY_INPUTS": POLICY_INPUTS, "ModelConstants": ModelConstants, "Parser": Parser,
+           "get_nv12_info": get_nv12_info, "SEND_RAW_PRED": None, "VisionBuf": object, "PROCESS_NAME": "modeld",
+           "modeld_pkl_path": lambda usbgpu: "unused", "read_file_chunked": lambda path: b"",
+           "get_tg_input_devices": lambda name, usbgpu: {"WARP_DEV": "CPU", "QUEUE_DEV": "CPU"}}
+  exec(compile(ast.Module(body=[cls], type_ignores=[]), "<modeld.ModelState>", "exec"), scope)
+  return scope
+
+
+@pytest.mark.parametrize("state_model", [True, False])
+def test_after_dropped_frames_a_state_model_still_runs_its_policy_but_publishes_nothing(state_model):
+  import numpy as np
+  from tinygrad.tensor import Tensor
+  scope = _model_state_class()
+  meta = state_metadata() if state_model else stock_metadata()
+  calls = []
+  def warp(**kw):
+    calls.append("warp")
+    if state_model:
+      return Tensor(np.zeros((2, 6, 128, 256), np.uint8))
+    return Tensor(np.zeros((1, 12, 128, 256), np.uint8)), Tensor(np.zeros((1, 12, 128, 256), np.uint8))
+  def policy(**kw):
+    calls.append("policy")
+    return (Tensor(np.zeros((1, meta["output_shapes"]["outputs"][1]), np.float32)),)
+  jits = {"metadata": meta, "run_policy": policy, CAM: warp}
+  if state_model:
+    jits["state_dtypes"] = {"state_img_q": "|u1", "state_desire_q": "<f4", "state_feat_q": "<f4"}
+  scope["pickle"] = type("P", (), {"loads": staticmethod(lambda data: jits)})
+  ms = scope["ModelState"](*CAM, False, pkl_path="x.pkl", check_finite=True)
+  assert ms.state_model is state_model
+  buf = type("Buf", (), {"data": np.zeros(ms.frame_buf_params["img"][3], np.uint8)})()
+  inputs = {"desire_pulse": np.zeros(8, np.float32), "traffic_convention": np.array([1., 0.], np.float32),
+            "action_t": np.zeros(2, np.float32)}
+  assert ms.run({"img": buf, "big_img": buf}, {"img": np.eye(3), "big_img": np.eye(3)}, inputs, True) is None
+  # the stock warp pushed the frame into its image queue; a state model's history moves only in its policy
+  assert calls == (["warp", "policy"] if state_model else ["warp"])

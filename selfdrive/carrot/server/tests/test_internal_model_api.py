@@ -99,3 +99,12 @@ def test_selected_model_is_in_use_only_after_it_produced_outputs(feature):
   assert call(feature.api_status)[1]["in_use"] is False   # loaded as the fallback behind an eGPU/Jetlink model
   im.write_json(im.runtime_path(), {"active_id": "SCARAB", "sha256": scarab.sha256, "used": True})
   assert call(feature.api_status)[1]["in_use"] is True
+
+
+@pytest.mark.parametrize("params", [None, SimpleNamespace(get_bool=lambda key: 1 / 0)])
+def test_an_unknown_drive_state_refuses_the_change(feature, monkeypatch, params):
+  monkeypatch.setattr(feature, "_params", lambda: params)
+  status, payload = call(feature.api_select, {"id": "SCARAB"})
+  assert status == 409 and im.requested_model().id == im.STOCK_ID
+  _, payload = call(feature.api_status)
+  assert payload["can_select"] is False

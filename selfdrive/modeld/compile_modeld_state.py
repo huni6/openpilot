@@ -7,7 +7,8 @@ The host-side queues compile_modeld.py keeps for the older contract (img_q, feat
 such a model, so the warp here only warps the newest frame of both cameras (compile_modeld's frame_prepare, without
 the image queue) and the policy JIT feeds it and writes next_state_* back into the state buffers. Only
 internal_model_manager runs this, through compile_internal.py, for a model the user selected; the stock model and
-the SConscript build keep using compile_modeld.py, so editing this file does not rebuild the stock model.
+the SConscript build keep using compile_modeld.py. (launch_chffrplus.sh still rebuilds the stock model after any
+change under selfdrive/modeld, and a changed build stamp makes the selected model compile again.)
 
 Ported from WIP-FR (leehyuk1108/carrotpilot), where compile_modeld's warp already returns the warped frames alone.
 """
@@ -151,7 +152,9 @@ def main():
   p.add_argument('--frame-skip', type=int, required=True, help='accepted like compile_modeld.py; the model keeps its own history')
   args = p.parse_args()
 
-  model_path = read_file_chunked_to_shm(args.onnx)
+  # The manager kills this process (SIGKILL) when the ignition turns on, which skips read_file_chunked_to_shm's
+  # atexit cleanup and would leave a ~70 MB copy in /dev/shm each time: read a plain (downloaded) ONNX in place.
+  model_path = args.onnx if os.path.isfile(args.onnx) else read_file_chunked_to_shm(args.onnx)
   model_w, model_h = args.model_size
   metadata = make_metadata_dict(model_path)
   input_shapes = metadata['input_shapes']

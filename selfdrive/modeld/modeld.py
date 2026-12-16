@@ -200,13 +200,18 @@ class ModelState:
 
     warped = self.warp_enqueue(**{k: self.input_queues[k] for k in self.warp_inputs}, frame=self.full_frames['img'], big_frame=self.full_frames['big_img'])
 
-    if prepare_only:
+    # The stock warp already pushed this frame into its image queue. A state model keeps every history (frames,
+    # desire, features) inside the policy, so it runs the policy on every received frame, as upstream modeld does
+    # since #38916; only publishing is skipped after dropped frames.
+    if prepare_only and not self.state_model:
       return None
 
     # the stock warp also shifts the image queues and returns both sampled stacks; a state model's warp returns the
     # newest warped frames of both cameras, its history lives in the state buffers
     images = {'warped': warped} if self.state_model else dict(zip(('img', 'big_img'), warped, strict=True))
     outs, = self.run_policy(**{k: self.input_queues[k] for k in self.policy_inputs if k in self.input_queues}, **images)
+    if prepare_only:
+      return None
     model_output = outs.numpy()[0]
     if self.check_finite and not np.all(np.isfinite(model_output)):
       raise RuntimeError("selected internal model output is not finite")
@@ -362,12 +367,18 @@ def main(demo=False):
   internal_health = internal_model.HealthTracker(internal_selected)
   if usbgpu_model_loaded:
     from openpilot.selfdrive.modeld.internal_model_warmup import warm_internal_model_from_camera
+    from openpilot.selfdrive.modeld.internal_model_warmup import WarmupCameraUnavailable
     try:
       if internal_selected is not None:
         internal_model.mark_loading(internal_selected)  # a native crash in the warmup counts against it
       warm_internal_model_from_camera(small_model, vipc_client_main)
       if internal_selected is not None:
         internal_model.mark_loaded(internal_selected)
+    except WarmupCameraUnavailable:
+      # the model never ran: keep it, and keep the eGPU; it warms up on first fallback use as the stock model does
+      if internal_selected is not None:
+        internal_model.mark_loaded(internal_selected)
+      cloudlog.exception("internal standby model warmup had no camera frame; it will warm up on first fallback use")
     except Exception:
       if internal_selected is not None:
         # a selected model must not stay the fallback untested: the restart then uses the stock model
@@ -543,14 +554,14 @@ def main(demo=False):
     mt1 = time.perf_counter()
     if hasattr(model, 'update'):
       model.update(sm, meta_main)
-    internal_running = internal_model_running(model, small_model)
-    if not prepare_only:
-      internal_health.attempt(internal_running)
+    # also before a warp-only frame: a native crash in the selected model's first warp counts as an unhealthy start
+    internal_health.attempt(internal_model_running(model, small_model))
     try:
       model_output = model.run(bufs, transforms, inputs, prepare_only)
     except Exception as exc:
       if not params.get_bool("UsbGpuActive") or small_model is None:
-        if internal_selected is not None and internal_running:
+        # read after the run: a Jetlink wrapper hands back to the internal model inside run() when the Jetson fails
+        if internal_selected is not None and internal_model_running(model, small_model):
           internal_model.record_runtime_failure(internal_selected)  # the restart then uses the stock model
         raise
       cloudlog.exception("eGPU model failed, falling back to internal GPU")
