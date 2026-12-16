@@ -210,11 +210,11 @@ class ModelState:
     # newest warped frames of both cameras, its history lives in the state buffers
     images = {'warped': warped} if self.state_model else dict(zip(('img', 'big_img'), warped, strict=True))
     outs, = self.run_policy(**{k: self.input_queues[k] for k in self.policy_inputs if k in self.input_queues}, **images)
-    if prepare_only:
-      return None
     model_output = outs.numpy()[0]
     if self.check_finite and not np.all(np.isfinite(model_output)):
       raise RuntimeError("selected internal model output is not finite")
+    if prepare_only:
+      return None
     outputs_dict = self.parser.parse_outputs(self.slice_outputs(model_output, self.output_slices))
     if not self.state_model:  # a state model feeds its hidden state back inside the ONNX
       self.npy['prev_feat'][:] = model_output[self.output_slices['hidden_state']]

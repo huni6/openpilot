@@ -173,8 +173,10 @@ def test_ready_model_is_selected_and_tracked_from_its_first_inference_until_heal
   assert runtime["loading"] is False and runtime["pending"] is False and runtime["used"] is False
   health = im.HealthTracker(selected)
   health.attempt()
-  assert im.read_json(im.runtime_path())["pending"] is True and im.read_json(im.runtime_path())["used"] is True
-  for _ in range(im.HEALTHY_PUBLISHES):
+  assert im.read_json(im.runtime_path())["pending"] is True and im.read_json(im.runtime_path())["used"] is False
+  health.publish()
+  assert im.read_json(im.runtime_path())["used"] is True
+  for _ in range(im.HEALTHY_PUBLISHES - 1):
     health.publish()
   runtime = im.read_json(im.runtime_path())
   assert runtime["pending"] is False and runtime["unhealthy_starts"] == 0 and runtime["active_id"] == "CHEDDAR"
@@ -230,7 +232,7 @@ class FakeParams:
     self.onroad = onroad
 
   def get_bool(self, key):
-    return key == "IsOnroad" and self.onroad
+    return {"IsOnroad": self.onroad, "IsOffroad": not self.onroad}.get(key, False)
 
 
 def manager(onroad=False):
@@ -783,25 +785,101 @@ def test_large_constant_gathers_become_a_matmul_with_the_same_values(monkeypatch
 
 
 # --- review fixes (2026-12-16) --------------------------------------------------------------------------------
-def test_a_camera_mismatch_keeps_a_crash_block_until_selected_again():
+def compiled_at(model, when):
+  compiled = im.read_json(im.compiled_path(model))
+  im.write_json(im.compiled_path(model), {**compiled, "compiled_at": when})
+
+
+@pytest.mark.parametrize("block", ["load_failed", "crashed"])
+def test_a_camera_mismatch_keeps_a_crash_block_until_selected_again(block):
   im.write_request(CHEDDAR)
   compile_ok(CHEDDAR)
-  im.record_load_failure(im.select_for_modeld(*CAM))
+  if block == "load_failed":
+    im.record_load_failure(im.select_for_modeld(*CAM))
+  else:
+    for _ in range(im.MAX_UNHEALTHY_STARTS):   # two starts that crash while loading
+      assert im.select_for_modeld(*CAM) is not None
   compile_ok(CHEDDAR, cameras=((1928, 1208),))   # the same artifact read with another camera
   assert im.select_for_modeld(*CAM) is None
+  assert im.read_json(im.runtime_path())["fallback_reason"] == block
   compile_ok(CHEDDAR)
   assert im.select_for_modeld(*CAM) is None
   runtime = im.read_json(im.runtime_path())
-  assert runtime["fallback_reason"] == "load_failed" and runtime["unhealthy_starts"] == im.MAX_UNHEALTHY_STARTS
+  assert runtime["fallback_reason"] == block and runtime["unhealthy_starts"] >= im.MAX_UNHEALTHY_STARTS
+
+
+def test_a_block_ends_with_a_new_compilation_also_when_the_manager_compiles_before_modeld_starts():
+  im.write_request(CHEDDAR)
+  compile_ok(CHEDDAR)
+  compiled_at(CHEDDAR, 1)
+  im.record_runtime_failure(im.select_for_modeld(*CAM))
+  compiled_at(CHEDDAR, 2)   # build change, compiled again while parked, before any modeld start saw it stale
+  assert im.select_for_modeld(*CAM) is not None
+  assert im.read_json(im.runtime_path())["unhealthy_starts"] == 0
+
+
+def test_applying_again_after_the_recompile_does_not_compile_once_more():
+  im.write_request(CHEDDAR)
+  compile_ok(CHEDDAR)
+  im.record_load_failure(im.select_for_modeld(*CAM))
+  im.reset_runtime_block(CHEDDAR)
+  assert im.read_json(im.runtime_path())["fallback_reason"] is None
+  compile_ok(CHEDDAR)
+  im.reset_runtime_block(CHEDDAR)   # applied once more before the next drive
+  assert im.artifact_problem(CHEDDAR, *CAM) is None
+
+
+def test_a_start_that_only_warped_is_pending_but_not_in_use():
+  im.write_request(CHEDDAR)
+  compile_ok(CHEDDAR)
+  selected = im.select_for_modeld(*CAM)
+  im.mark_loaded(selected)
+  health = im.HealthTracker(selected)
+  health.attempt(True)   # a dropped first frame: warp (and a state model's policy) ran, nothing published
+  runtime = im.read_json(im.runtime_path())
+  assert runtime["pending"] is True and runtime["used"] is False
+  health.publish(True)
+  assert im.read_json(im.runtime_path())["used"] is True
+
+
+def test_manager_removes_the_partial_artifact_when_stopped_while_compiling(monkeypatch):
+  scarab = im.find("SCARAB")
+  im.write_request(scarab, now=1)
+  m = manager()
+
+  class SlowProc:
+    returncode = None
+    def __init__(self, cmd, **kw):
+      self.out = Path(cmd[cmd.index("--output") + 1])
+      self.out.write_bytes(b"half")
+    def poll(self):
+      im.write_request(im.stock_model(), now=2)   # the user picks another model while it compiles
+      return None
+    def kill(self):
+      pass
+    def wait(self, timeout=None):
+      return 0
+  monkeypatch.setattr(imm.subprocess, "Popen", SlowProc)
+  monkeypatch.setattr(imm, "compile_core_available", lambda: False)
+  monkeypatch.setattr(imm, "read_metadata", lambda path: state_metadata())
+  monkeypatch.setattr(imm.time, "sleep", lambda s: None)
+  im.model_dir(scarab).mkdir(parents=True)
+  m.working = imm._request_key()   # the request it started for
+  with pytest.raises(imm.Superseded):
+    m.compile(scarab, 1, im.onnx_path(scarab), "stamp-1")
+  assert not im.pkl_path(scarab).with_name(im.pkl_path(scarab).name + ".tmp").exists()
 
 
 def test_a_new_artifact_after_a_build_change_gets_a_fresh_try():
   im.write_request(CHEDDAR)
   compile_ok(CHEDDAR)
+  compiled_at(CHEDDAR, 1)
   im.record_runtime_failure(im.select_for_modeld(*CAM))
-  compile_ok(CHEDDAR, stamp="stamp-0")
-  assert im.select_for_modeld(*CAM) is None and im.read_json(im.runtime_path())["fallback_reason"] == "stale_build"
+  compile_ok(CHEDDAR, stamp="stamp-0")   # the blocked artifact, now from an older build
+  compiled_at(CHEDDAR, 1)
+  assert im.select_for_modeld(*CAM) is None and im.read_json(im.runtime_path())["fallback_reason"] == "runtime_failed"
   compile_ok(CHEDDAR)   # compiled again for this build
+  compiled_at(CHEDDAR, 2)
   assert im.select_for_modeld(*CAM) is not None
 
 
@@ -843,7 +921,8 @@ def test_manager_drops_a_model_the_user_replaced_while_it_was_prepared(monkeypat
   assert im.read_json(im.status_path())["phase"] == "stock"
 
 
-@pytest.mark.parametrize("params", [None, type("Broken", (), {"get_bool": lambda self, key: 1 / 0})()])
+@pytest.mark.parametrize("params", [None, type("Broken", (), {"get_bool": lambda self, key: 1 / 0})(),
+                                    type("NoKeys", (), {"get_bool": lambda self, key: False})()])
 def test_manager_treats_an_unknown_ignition_as_on(params):
   im.write_request(CHEDDAR)
   m = imm.Manager(params, cameras=[CAM])

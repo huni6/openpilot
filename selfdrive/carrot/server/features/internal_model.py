@@ -26,11 +26,12 @@ def _params_bool(params: Any | None, key: str) -> bool:
 
 
 def _parked(params: Any | None) -> bool:
-  """Known to be offroad and disengaged; unknown (no Params, a read error) is not parked."""
+  """Known to be offroad and disengaged; unknown (no Params, a read error, a missing key) is not parked. get_bool
+  reads a missing key as False, so offroad needs IsOffroad (set at every manager start) as well as no IsOnroad."""
   if params is None:
     return False
   try:
-    return not params.get_bool("IsOnroad") and not params.get_bool("IsEngaged")
+    return bool(params.get_bool("IsOffroad")) and not params.get_bool("IsOnroad") and not params.get_bool("IsEngaged")
   except Exception:
     return False
 

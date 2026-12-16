@@ -18,7 +18,8 @@ def feature(monkeypatch, tmp_path):
   module = importlib.util.module_from_spec(spec)
   spec.loader.exec_module(module)
   module.state = {"onroad": False, "engaged": False}
-  params = SimpleNamespace(get_bool=lambda key: {"IsOnroad": module.state["onroad"], "IsEngaged": module.state["engaged"]}.get(key, False))
+  params = SimpleNamespace(get_bool=lambda key: {"IsOnroad": module.state["onroad"], "IsOffroad": not module.state["onroad"],
+                                                 "IsEngaged": module.state["engaged"]}.get(key, False))
   monkeypatch.setattr(module, "_params", lambda: params)
   return module
 
@@ -101,7 +102,7 @@ def test_selected_model_is_in_use_only_after_it_produced_outputs(feature):
   assert call(feature.api_status)[1]["in_use"] is True
 
 
-@pytest.mark.parametrize("params", [None, SimpleNamespace(get_bool=lambda key: 1 / 0)])
+@pytest.mark.parametrize("params", [None, SimpleNamespace(get_bool=lambda key: 1 / 0), SimpleNamespace(get_bool=lambda key: False)])
 def test_an_unknown_drive_state_refuses_the_change(feature, monkeypatch, params):
   monkeypatch.setattr(feature, "_params", lambda: params)
   status, payload = call(feature.api_select, {"id": "SCARAB"})

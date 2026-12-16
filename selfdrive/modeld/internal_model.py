@@ -25,7 +25,7 @@ STOCK_ID = "CD210"
 # Starts that did not reach HEALTHY_PUBLISHES before modeld stopped. Two in a row block the model until the user
 # selects it again, so a model that crashes modeld cannot keep taking it down.
 MAX_UNHEALTHY_STARTS = 2
-BLOCK_REASONS = ("load_failed", "runtime_failed")  # kept as the reason while the model stays blocked
+BLOCK_REASONS = ("load_failed", "runtime_failed", "crashed")  # kept as the reason while the model stays blocked
 HEALTHY_PUBLISHES = 100  # 5 s of published modelV2 at 20 Hz
 MODELS_DIR = Path(__file__).resolve().parent / "models"
 ONNX_NAME = "driving_supercombo.onnx"
@@ -335,15 +335,42 @@ class Selected:
   pkl_path: Path
 
 
+_KEEP = object()
+
+
+def artifact_id(model: InternalModel) -> Any:
+  """Which compilation of the model's artifact this is: crash counts belong to one compiled artifact."""
+  return read_json(compiled_path(model)).get("compiled_at")
+
+
 def _write_runtime(active: InternalModel, sha256: str | None, pending: bool, unhealthy: int, reason: str | None,
-                   now: float | None = None, loading: bool = False, used: bool = False) -> None:
+                   now: float | None = None, loading: bool = False, used: bool = False, artifact: Any = _KEEP) -> None:
   # loading: modeld is loading the selected artifact (a native crash there counts as an unhealthy start)
   # pending: the selected model has started producing outputs but is not healthy yet
   # used: the selected model produced outputs in this modeld start (an eGPU/Jetlink model may run instead)
+  # artifact: the compilation unhealthy_starts counts against (artifact_id); kept from the record unless given
+  if artifact is _KEEP:
+    previous = read_json(runtime_path())
+    artifact = previous.get("artifact") if previous.get("sha256") == sha256 else None
   write_json(runtime_path(), {
     "active_id": active.id, "sha256": sha256, "pending": pending, "loading": loading, "used": used,
     "unhealthy_starts": unhealthy, "fallback_reason": reason, "updated_at": now if now is not None else time.time(),
+    "artifact": artifact,
   })
+
+
+def _previous_count(model: InternalModel, artifact: Any) -> tuple[int, str | None]:
+  """Unhealthy starts so far of this compiled artifact (with a start that stopped while loading or before healthy
+  counted), and the reason it was blocked for. A new compilation (after a build change, a load failure applied
+  again, or for the first time) starts from zero."""
+  previous = read_json(runtime_path())
+  if previous.get("sha256") != model.sha256 or previous.get("artifact") != artifact:
+    return 0, None
+  unhealthy = int(previous.get("unhealthy_starts") or 0)
+  if previous.get("pending") or previous.get("loading"):
+    unhealthy += 1   # a start in which only an eGPU/Jetlink model ran is not counted (pending stays False)
+  reason = previous.get("fallback_reason")
+  return unhealthy, reason if reason in BLOCK_REASONS else None
 
 
 def select_for_modeld(cam_w: int, cam_h: int, now: float | None = None) -> Selected | None:
@@ -354,31 +381,18 @@ def select_for_modeld(cam_w: int, cam_h: int, now: float | None = None) -> Selec
     if model.stock:
       _write_runtime(stock, None, False, 0, None, now)
       return None
+    artifact = artifact_id(model)
+    unhealthy, block_reason = _previous_count(model, artifact)
     problem = artifact_problem(model, cam_w, cam_h)
     if problem is not None:
-      # A new artifact (compiled again after a build change, or for the first time) gets a fresh count. A camera
-      # mismatch leaves the same artifact, so a model blocked after crashing stays blocked until selected again.
-      previous = read_json(runtime_path())
-      unhealthy = 0
-      reason = problem
-      if problem == "camera" and previous.get("sha256") == model.sha256:
-        unhealthy = int(previous.get("unhealthy_starts") or 0) + (1 if previous.get("pending") or previous.get("loading") else 0)
-        if unhealthy >= MAX_UNHEALTHY_STARTS and previous.get("fallback_reason") in BLOCK_REASONS:
-          reason = previous["fallback_reason"]
-      _write_runtime(stock, model.sha256, False, unhealthy, reason, now)
+      # the same artifact (a camera mismatch, say) keeps its count: a blocked model stays blocked until selected again
+      reason = (block_reason or "crashed") if unhealthy >= MAX_UNHEALTHY_STARTS else problem
+      _write_runtime(stock, model.sha256, False, unhealthy, reason, now, artifact=artifact)
       return None
-    previous = read_json(runtime_path())
-    same = previous.get("sha256") == model.sha256
-    unhealthy = int(previous.get("unhealthy_starts") or 0) if same else 0
-    if same and (previous.get("pending") or previous.get("loading")):
-      # the previous start stopped while loading this model or before its outputs were healthy; a start in which
-      # only an eGPU/Jetlink model ran is not counted
-      unhealthy += 1
     if unhealthy >= MAX_UNHEALTHY_STARTS:
-      reason = previous.get("fallback_reason") if same and previous.get("fallback_reason") in BLOCK_REASONS else "crashed"
-      _write_runtime(stock, model.sha256, False, unhealthy, reason, now)
+      _write_runtime(stock, model.sha256, False, unhealthy, block_reason or "crashed", now, artifact=artifact)
       return None
-    _write_runtime(model, model.sha256, False, unhealthy, None, now, loading=True)
+    _write_runtime(model, model.sha256, False, unhealthy, None, now, loading=True, artifact=artifact)
     return Selected(model, pkl_path(model))
   except Exception:
     return None
@@ -447,13 +461,13 @@ class HealthTracker:
     """Called before an inference: whether the selected internal model is about to produce the output."""
     if self.selected is None or not internal or self.pending or self.healthy:
       return
-    self.pending, self.used = True, True
+    self.pending = True   # "used" waits for a published output (publish)
     self._write()
 
   def publish(self, produced_by_internal: bool = True) -> None:
     if self.selected is None:
       return
-    changed = self.used is not None and self.used != produced_by_internal
+    changed = self.used != produced_by_internal   # also the first output (used was unknown)
     self.used = produced_by_internal
     if produced_by_internal and not self.healthy:
       self.published += 1
@@ -485,6 +499,8 @@ def reset_runtime_block(model: InternalModel) -> None:
     return
   if runtime.get("fallback_reason") == "load_failed":
     compiled_path(model).unlink(missing_ok=True)
-  if runtime.get("pending") or runtime.get("unhealthy_starts"):
-    runtime.update({"pending": False, "unhealthy_starts": 0})
+  if runtime.get("pending") or runtime.get("unhealthy_starts") or runtime.get("fallback_reason") in BLOCK_REASONS:
+    # the reason is consumed with the block, so applying the model again later does not compile it once more
+    runtime.update({"pending": False, "unhealthy_starts": 0,
+                    "fallback_reason": None if runtime.get("fallback_reason") in BLOCK_REASONS else runtime.get("fallback_reason")})
     write_json(runtime_path(), runtime)

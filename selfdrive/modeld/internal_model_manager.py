@@ -107,11 +107,12 @@ class Manager:
     return self._cameras
 
   def onroad(self) -> bool:
-    """Unknown counts as on: the manager only works while the car is known to be parked."""
+    """Unknown counts as on: the manager only works while openpilot is known to be offroad. get_bool reads a
+    missing key as False, so offroad needs IsOffroad (set at every manager start) as well as no IsOnroad."""
     if self.params is None:
       return True
     try:
-      return bool(self.params.get_bool("IsOnroad"))
+      return not (self.params.get_bool("IsOffroad") and not self.params.get_bool("IsOnroad"))
     except Exception:
       return True
 
@@ -204,21 +205,25 @@ class Manager:
     self.status(model, token, "compiling")
     log_path = im.model_dir(model) / "compile.log"
     started = time.monotonic()
-    with log_path.open("w") as log:
-      # The loop owns this reference; the signal handler only kills it (self.child), it never clears it.
-      proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(MODELD_DIR),
-                              preexec_fn=_set_parent_death_signal)
-      self.child = proc
-      try:
-        while proc.poll() is None:
-          if time.monotonic() - started > COMPILE_TIMEOUT_SECONDS:
-            raise StepError("compile", "compiler timed out")
-          self.check_continue()
-          time.sleep(1.0)
-        code = proc.returncode
-      finally:
-        self.kill_child()
-        self.child = None
+    try:
+      with log_path.open("w") as log:
+        # The loop owns this reference; the signal handler only kills it (self.child), it never clears it.
+        proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, env=env, cwd=str(MODELD_DIR),
+                                preexec_fn=_set_parent_death_signal)
+        self.child = proc
+        try:
+          while proc.poll() is None:
+            if time.monotonic() - started > COMPILE_TIMEOUT_SECONDS:
+              raise StepError("compile", "compiler timed out")
+            self.check_continue()
+            time.sleep(1.0)
+          code = proc.returncode
+        finally:
+          self.kill_child()
+          self.child = None
+    except (Stop, StepError, Superseded):
+      tmp.unlink(missing_ok=True)   # stopped while the compiler ran: keep nothing half-written
+      raise
     # Stopped or the ignition turned on while it ran: keep nothing half-finished.
     try:
       self.check_continue()
