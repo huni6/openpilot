@@ -4,6 +4,15 @@
   "notes": [
     {
       "commits": [
+        "e0b56a42",
+        "f49f94bd",
+        "90e72cec"
+      ],
+      "ko": "당근웹 도구 › 주행 모델에서 콤마 내장 주행 모델을 CD210(기본)·Cheddar·Scarab(오픈파일럿 1.0) 중에 고를 수 있습니다. Cheddar·Scarab은 실험 모델입니다. 고르면 주차하고 시동을 끈 동안 내려받고 콤마에서 컴파일(10~20분)한 뒤 다음 시동부터 씁니다. eGPU로 달릴 때는 eGPU가 끊기거나 오류가 날 때 넘어갈 모델이 됩니다. 불러오지 못하거나 주행 중 오류가 나면 자동으로 기본 모델로 돌아가고, 카드에 이유가 나옵니다. 이 업데이트 뒤 첫 부팅은 기본 모델을 다시 컴파일해 평소보다 오래 걸립니다.",
+      "en": "Carrot Web > Tools > Driving model picks the comma's built-in driving model: CD210 (stock), Cheddar or Scarab (openpilot 1.0); the last two are experimental. A chosen model is downloaded and compiled on the comma while parked with the ignition off (10-20 minutes) and used from the next drive. With an eGPU model driving, it is the model the eGPU falls back to. If it fails to load or errors while driving, the stock model takes over and the card says why. The first boot after this update recompiles the stock model and takes longer than usual."
+    },
+    {
+      "commits": [
         "136b529f",
         "5236d6f3",
         "7432dc2e",
