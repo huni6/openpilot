@@ -76,7 +76,25 @@ MD v3는 원본에서 은퇴했다. 목록에는 안 나오고, 예전에 받아
 - 9~10월 콤마의 첫 eGPU 모델(#38930), retargetable(#38933), Cinque v3(#38932), ResAction(#39037), 되돌린 Mountain Dew(#39045): 우리 런타임 4종과 tinygrad가 달라 새 런타임을 만들어야 한다. 실제 eGPU로 확인할 수 있을 때 다시 본다.
 - Fairy Tale 2(PR #39490, 열린 PR): Springbock과 같은 tinygrad `9ae5c0bd`라 위 새 런타임으로 넣을 수 있다. 이번 요청 대상이 아니어서 넣지 않았다.
 - MD v3: Flip Flop과 체크포인트가 같아 은퇴 상태 그대로 둔다. 재컴파일 PR(#39176 등)도 Flip Flop과 같은 가중치라 넣지 않는다.
-- Cheddar 계열: 콤마 내장 GPU용 작은 모델이라 eGPU 목록 대상이 아니다.
+- Cheddar 계열: 콤마 내장 GPU용 작은 모델이라 eGPU 목록 대상이 아니다. 대신 아래 '콤마 내장 모델 고르기'에서 고른다.
+
+## 콤마 내장 모델 고르기 (2026-12-16, 이 브랜치만)
+
+WIP-FR(leehyuk1108/carrotpilot `09d3d0a3`~`fedd650e`)의 내장 모델 선택을 옮겼다. 당근웹 → 도구 → **주행 모델** 카드에서 고른다.
+eGPU 모델로 달릴 때는 여기서 고른 모델이 eGPU가 끊기거나 오류를 낼 때 넘어갈 대기 모델이 되고, eGPU가 없으면 이 모델로 달린다.
+
+| 모델 | 출처 | ONNX | 방식 |
+|---|---|---|---|
+| CD210 = WMI V12 (기본) | 이 브랜치에 들어 있는 모델 | `f73a9e53…`, 60,792,584 B | 기존 큐 방식 |
+| Cheddar (실험) | 콤마 #39255(`b3ab22ef`, 11/17), 체크포인트 `26ada517…/16384` | `350a47ea…`, 69,671,018 B | 상태 큐(#38916, 32프레임) + action 머리 |
+| Scarab (실험) | 오픈파일럿 1.0(`5df3948e`, 12/15), #39636에서 Crumbly Cheddar 이름만 바꿈 | `586696c9…`, 69,699,274 B | Cheddar와 같음 |
+
+- 받는 곳: 콤마의 Hugging Face LFS 버킷(`huggingface.co/buckets/commaai/openpilot-lfs/resolve/sha256/<해시>`). 크기·해시를 고정해 확인한다.
+- 흐름: 고르면 `internal_model_manager`(시동 꺼짐에서만 도는 프로세스)가 받기 → 입출력 규격 확인 → 콤마 GPU 컴파일(10~20분)을 하고, 시동을 켜면 멈췄다가 주차하면 이어 간다. 다음 시동의 modeld가 컴파일 결과를 쓴다.
+- 기본 모델로 돌아가는 경우: 빌드가 바뀌었거나(다시 컴파일), 카메라가 다르거나, 불러오기 실패, 주행 중 오류·유한하지 않은 출력, 두 번 연속 비정상 시작. 카드에 이유가 나오고, 다시 적용하면 한 번 더 시도한다.
+- 바꾸기는 주차하고 시동을 끈 상태에서만 된다. WIP-FR의 즉시 전환(디스인게이지 때 바로 바꾸기)과 WMI V11 패치 모델은 옮기지 않았다.
+- 조향: Cheddar·Scarab은 action 머리가 있어 eGPU action 모델과 같은 기존 처리(`action[0]/max(1, v)²`, LatSmoothSec 부드럽게 하기)를 쓴다. 오픈파일럿 1.0은 나누는 값이 `max(2.5, v)²`이지만 조향 수식이라 바꾸지 않았다.
+- 상태 큐 모델 컴파일은 `compile_modeld_state.py`(이 브랜치의 `compile_modeld.py` API에 맞춰 새로 씀)가, QCOM 큰 셰이더 회피(상수 인덱스 32개 넘는 Gather를 원-핫 행렬곱으로, 사설 메모리 큰 커널은 최적화 끄기)는 `compile_internal.py`가 맡는다.
 
 ## 필요한 장비 (꽂기만 해서 되는 조건)
 
@@ -151,6 +169,8 @@ eGPU 연결 이력·설치 상태·실행 상태가 없으면 배지를 그리�
 - Fairy Tale·e0623b24·Mountain Dew·Train Track(맥): 공개된 깃허브 릴리스 주소에서 로그인 없이 실제 설치 흐름(모델 받기·해시·`precompiled.json` 검증·런타임 풀기·GPU 펌웨어 받기·설치 판정)을 처음부터 끝까지 돌렸다(모델마다 약 1분 반). 고정 런타임으로 PKL을 열어 입력 형식 검사와 체크포인트 일치도 확인했다. 받다가 끊긴 뒤 이어받기는 깃허브 응답(206)만 확인했고, eGPU에서의 실제 추론과 주행은 못 했다.
 - Springbock·Impala·Warthog(맥, 2026-12-11): 같은 실제 설치 흐름을 공개 릴리스 주소로 처음부터 끝까지 돌려 셋 다 설치 판정까지 통과했고 새 런타임(`f0660608…`)이 풀렸다(모델마다 약 1분 반). 새 런타임으로 PKL을 열어 입력 형식·체크포인트를 확인했고, 맥 Metal에서 이 런타임의 입출력 복사 캡처·`prepare_jit`·워프 컴파일·상태 두 버퍼를 시험했다. eGPU에서의 실제 추론과 주행은 못 했다.
 
+- 콤마 내장 모델 고르기(맥, 2026-12-16): Cheddar·Scarab ONNX를 실제 주소에서 받아 해시·크기·체크포인트를 맞췄고, 입출력 규격 검사를 통과했다. 맥 CPU에서 `compile_internal.py state`로 두 모델을 컴파일(각 약 15초)한 뒤 modeld의 실제 `ModelState`로 불러 12프레임(차선변경 desire 펄스 포함, 상태 이어 받기)을 onnxruntime과 비교해 최대 상대 오차 0.35%(tinygrad와 onnxruntime 자체 차이와 같은 수준)였다. 내장 모델 시험 58개, API 시험, 웹 시험 통과. 못 함: 콤마 GPU(QCOM)에서 이 브랜치 tinygrad로 컴파일(WIP-FR tinygrad로는 트래버스에서 Scarab 389초 컴파일 확인), 실기기 선택·주행.
+
 ## 바뀐 곳
 
 - `selfdrive/modeld/`: `big_model*.py`, `precompiled_*.py`, `egpu_*.py`, `generic_model_runtime.py`, `local_gpu_warp.py`,
@@ -162,4 +182,5 @@ eGPU 연결 이력·설치 상태·실행 상태가 없으면 배지를 그리�
 - `selfdrive/selfdrived/selfdrived.py`: 첫 eGPU 로딩 중에는 레이더·통신 오류 대신 "System Initializing"으로 인게이지만 막음
 - `launch_chffrplus.sh`: 부팅마다 모델 선택 고정, eGPU가 있으면 설치·검증, 백그라운드 받기
 - 당근웹: `/api/egpu/model*` API와 기기 설정의 eGPU 모델 패널(`js/pages/egpu.js`)
+- 내장 모델 고르기: `selfdrive/modeld/internal_model*.py`, `compile_internal.py`, `compile_modeld_state.py`, `modeld.py`(`ModelState` 상태 큐·`create_internal_model`·상태 기록), `system/manager/process_config.py`(`internal_model_manager`), 서버 `features/internal_model.py`, 웹 `src/features/tools/internal_model.js`·`styles/internal_model.css`·`index.html` 카드
 - 콤마 화면: `selfdrive/ui/ui_state.py`(1초마다 상태 읽기), `selfdrive/ui/onroad/egpu_badge.py`, C3·C4 `hud_renderer.py`(C4는 `draw_egpu_status`)

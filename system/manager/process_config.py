@@ -110,6 +110,8 @@ procs = [
   PythonProcess("timed", "system.timed", always_run, enabled=not PC),
 
   PythonProcess("modeld", "selfdrive.modeld.modeld", only_onroad),
+  # downloads and compiles the driving model selected in carrot web (internal_model.py) while parked
+  PythonProcess("internal_model_manager", "selfdrive.modeld.internal_model_manager", only_offroad, enabled=TICI),
   PythonProcess("jetlinkd", "selfdrive.modeld.jetlink.daemon", always_run, enabled=TICI, restart_if_crash=True),
   PythonProcess("jetson_maintenance", "selfdrive.carrot.jetson_maintenance", always_run, enabled=TICI, restart_if_crash=True),
   PythonProcess("comma_remote", "selfdrive.carrot.comma_remote", enable_comma_remote, enabled=TICI, restart_if_crash=True),

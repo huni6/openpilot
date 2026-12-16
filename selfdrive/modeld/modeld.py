@@ -5,6 +5,7 @@ from tinygrad.tensor import Tensor
 import time
 import threading
 import pickle
+import signal
 import numpy as np
 import cereal.messaging as messaging
 from cereal import car, log
@@ -22,6 +23,8 @@ from openpilot.selfdrive.controls.lib.desire_helper import DesireHelper
 from openpilot.selfdrive.controls.lib.drive_helpers import get_accel_from_plan, smooth_value, get_curvature_from_plan
 from openpilot.selfdrive.modeld.parse_model_outputs import Parser
 from openpilot.selfdrive.modeld.compile_modeld import make_input_queues, WARP_INPUTS, POLICY_INPUTS
+from openpilot.selfdrive.modeld import compile_modeld_state
+from openpilot.selfdrive.modeld import internal_model
 from openpilot.selfdrive.modeld.fill_model_msg import fill_model_msg, fill_driving_model_data, fill_pose_msg, PublishState
 from openpilot.common.file_chunker import read_file_chunked
 from openpilot.selfdrive.modeld.constants import ModelConstants, Plan
@@ -128,22 +131,33 @@ class FrameMeta:
 class ModelState:
   prev_desire: np.ndarray  # for tracking the rising edge of the pulse
 
-  def __init__(self, cam_w: int, cam_h: int, usbgpu: bool):
+  def __init__(self, cam_w: int, cam_h: int, usbgpu: bool, pkl_path=None, *, check_finite: bool = False):
     input_devices = get_tg_input_devices(PROCESS_NAME, usbgpu)
     self.WARP_DEV, self.QUEUE_DEV = input_devices['WARP_DEV'], input_devices['QUEUE_DEV']
-    jits = pickle.loads(read_file_chunked(modeld_pkl_path(usbgpu)))
+    jits = pickle.loads(read_file_chunked(pkl_path or modeld_pkl_path(usbgpu)))
     metadata = jits['metadata']
     self.input_shapes = metadata['input_shapes']
-    self.vision_input_names = [k for k in self.input_shapes if 'img' in k]
+    # a model selected in carrot web may keep its history queues inside the ONNX (compile_modeld_state.py)
+    self.state_model = compile_modeld_state.is_state_model(self.input_shapes)
+    # camera roles: buffers and transforms are passed per camera, whatever the model names its image inputs
+    self.vision_input_names = ['img', 'big_img'] if self.state_model else [k for k in self.input_shapes if 'img' in k]
     self.output_slices = metadata['output_slices']
 
     self.prev_desire = np.zeros(ModelConstants.DESIRE_LEN, dtype=np.float32)
     self.usbgpu = usbgpu
+    # a user-selected internal model is not the stock artifact: a non-finite output stops it (internal_model.py)
+    self.check_finite = check_finite
     # The internal standby warmup temporarily clears this optional observer.
     self.signal_shadow = None
 
     self.frame_skip = ModelConstants.MODEL_RUN_FREQ // ModelConstants.MODEL_CONTEXT_FREQ
-    self.input_queues, self.npy = make_input_queues(self.input_shapes, self.frame_skip, device=self.QUEUE_DEV)
+    if self.state_model:
+      state_dtypes = {k: np.dtype(v) for k, v in jits['state_dtypes'].items()}
+      self.input_queues, self.npy = compile_modeld_state.make_state_input_queues(self.input_shapes, state_dtypes, device=self.QUEUE_DEV)
+      self.warp_inputs, self.policy_inputs = compile_modeld_state.WARP_INPUTS, compile_modeld_state.policy_inputs(self.input_shapes)
+    else:
+      self.input_queues, self.npy = make_input_queues(self.input_shapes, self.frame_skip, device=self.QUEUE_DEV)
+      self.warp_inputs, self.policy_inputs = WARP_INPUTS, POLICY_INPUTS
     self.full_frames: dict[str, Tensor] = {}
     self._blob_cache: dict[int, Tensor] = {}
     self.parser = Parser()
@@ -184,21 +198,60 @@ class ModelState:
     self.npy['tfm'][:,:] = transforms['img'][:,:]
     self.npy['big_tfm'][:,:] = transforms['big_img'][:,:]
 
-    img, big_img = self.warp_enqueue(**{k: self.input_queues[k] for k in WARP_INPUTS}, frame=self.full_frames['img'], big_frame=self.full_frames['big_img'])
+    warped = self.warp_enqueue(**{k: self.input_queues[k] for k in self.warp_inputs}, frame=self.full_frames['img'], big_frame=self.full_frames['big_img'])
 
     if prepare_only:
       return None
 
-    outs, = self.run_policy(
-      **{k: self.input_queues[k] for k in POLICY_INPUTS if k in self.input_queues}, img=img, big_img=big_img
-    )
+    # the stock warp also shifts the image queues and returns both sampled stacks; a state model's warp returns the
+    # newest warped frames of both cameras, its history lives in the state buffers
+    images = {'warped': warped} if self.state_model else dict(zip(('img', 'big_img'), warped, strict=True))
+    outs, = self.run_policy(**{k: self.input_queues[k] for k in self.policy_inputs if k in self.input_queues}, **images)
     model_output = outs.numpy()[0]
+    if self.check_finite and not np.all(np.isfinite(model_output)):
+      raise RuntimeError("selected internal model output is not finite")
     outputs_dict = self.parser.parse_outputs(self.slice_outputs(model_output, self.output_slices))
-    self.npy['prev_feat'][:] = model_output[self.output_slices['hidden_state']]
+    if not self.state_model:  # a state model feeds its hidden state back inside the ONNX
+      self.npy['prev_feat'][:] = model_output[self.output_slices['hidden_state']]
 
     if SEND_RAW_PRED:
       outputs_dict['raw_pred'] = model_output.copy()
     return outputs_dict
+
+
+def create_internal_model(cam_w: int, cam_h: int, model_state=None):
+  """The internal (comma GPU) model and the user selection it runs (None for the stock model).
+
+  A model selected in carrot web replaces the stock one only when its artifact matches this build and camera; any
+  problem keeps the stock model. With an eGPU model driving, this is the standby it falls back to.
+  """
+  model_state = model_state or ModelState
+  selected = internal_model.select_for_modeld(cam_w, cam_h)
+  if selected is not None:
+    try:
+      model = model_state(cam_w, cam_h, False, pkl_path=selected.pkl_path, check_finite=True)
+      internal_model.mark_loaded(selected)
+      cloudlog.warning("internal model selected: %s %s", selected.model.id, selected.model.sha256)
+      return model, selected
+    except Exception:
+      cloudlog.exception("selected internal model %s failed to load; using the stock model", selected.model.id)
+      internal_model.record_load_failure(selected)
+  return model_state(cam_w, cam_h, False), None
+
+
+def install_clean_stop_handler() -> None:
+  """The manager stops modeld with SIGINT. Mark that stop as clean, also while the selected model is still loading,
+  so only a crash (no mark) counts against it; then raise KeyboardInterrupt as the default handler does."""
+  def stop_cleanly(signum, frame):
+    internal_model.mark_clean_stop()
+    signal.default_int_handler(signum, frame)
+  signal.signal(signal.SIGINT, stop_cleanly)
+
+
+def internal_model_running(model, small_model) -> bool:
+  """Whether the internal model produces this output: run directly, or by a Jetlink wrapper that is not using the
+  Jetson right now."""
+  return model is small_model or (getattr(model, 'small', None) is small_model and not getattr(model, 'active', False))
 
 
 def main(demo=False):
@@ -301,13 +354,25 @@ def main(demo=False):
     params.put_bool("UsbGpuActive", usbgpu_model_loaded)
 
   # Keep the internal-GPU model ready so a USB disconnect or runtime error does
-  # not take modeld down while driving.
-  small_model = ModelState(vipc_client_main.width, vipc_client_main.height, False)
+  # not take modeld down while driving. It is the model selected in carrot web
+  # when its compiled artifact is usable (internal_model.py), else the stock one.
+  if not internal_model.requested_model().stock:
+    install_clean_stop_handler()
+  small_model, internal_selected = create_internal_model(vipc_client_main.width, vipc_client_main.height)
+  internal_health = internal_model.HealthTracker(internal_selected)
   if usbgpu_model_loaded:
     from openpilot.selfdrive.modeld.internal_model_warmup import warm_internal_model_from_camera
     try:
+      if internal_selected is not None:
+        internal_model.mark_loading(internal_selected)  # a native crash in the warmup counts against it
       warm_internal_model_from_camera(small_model, vipc_client_main)
+      if internal_selected is not None:
+        internal_model.mark_loaded(internal_selected)
     except Exception:
+      if internal_selected is not None:
+        # a selected model must not stay the fallback untested: the restart then uses the stock model
+        internal_model.record_runtime_failure(internal_selected)
+        raise
       cloudlog.exception("internal standby model warmup failed; it will warm up on first fallback use")
   if model is None:
     model = small_model
@@ -478,10 +543,15 @@ def main(demo=False):
     mt1 = time.perf_counter()
     if hasattr(model, 'update'):
       model.update(sm, meta_main)
+    internal_running = internal_model_running(model, small_model)
+    if not prepare_only:
+      internal_health.attempt(internal_running)
     try:
       model_output = model.run(bufs, transforms, inputs, prepare_only)
     except Exception as exc:
       if not params.get_bool("UsbGpuActive") or small_model is None:
+        if internal_selected is not None and internal_running:
+          internal_model.record_runtime_failure(internal_selected)  # the restart then uses the stock model
         raise
       cloudlog.exception("eGPU model failed, falling back to internal GPU")
       queue_usbgpu_error_tmux(params, "runtime model execution failed")
@@ -560,6 +630,7 @@ def main(demo=False):
       pm.send('modelV2', modelv2_send)
       pm.send('drivingModelData', drivingdata_send)
       pm.send('cameraOdometry', posenet_send)
+      internal_health.publish(internal_model_running(model, small_model))
       if usbgpu_startup_pending:
         # Clear only after all first-frame outputs are on the bus so selfdrived
         # cannot observe "ready" before modelV2 and its dependants can run.

@@ -488,6 +488,31 @@
           </div>
         </section>
 
+        <section id="internalModelCard" class="egpu-model-card internal-model-card" hidden aria-live="polite">
+          <div class="egpu-model-card__icon internal-model-card__icon" aria-hidden="true">AI</div>
+          <div class="egpu-model-card__body">
+            <div class="internal-model-card__top">
+              <div class="internal-model-card__main">
+                <strong id="internalModelTitle" class="internal-model-card__kick">Driving model</strong>
+                <div id="internalModelName" class="internal-model-card__name"></div>
+                <span id="internalModelState" class="egpu-model-card__state internal-model-card__meta">Checking</span>
+              </div>
+              <label class="internal-model-card__change">
+                <span id="internalModelChangeLabel">Change</span>
+                <select id="internalModelSelect" class="internal-model-card__select" aria-label="Driving model"></select>
+              </label>
+            </div>
+            <p id="internalModelDetail" class="egpu-model-card__detail"></p>
+            <div id="internalModelProgress" class="egpu-model-card__progress" hidden>
+              <div class="egpu-model-card__track"><span id="internalModelProgressBar"></span></div>
+            </div>
+            <div class="egpu-model-card__footer internal-model-card__footer">
+              <button id="btnInternalModelApply" class="btn egpu-model-card__action" type="button" disabled>Apply</button>
+            </div>
+            <span id="internalModelAmount" class="egpu-model-card__amount"></span>
+          </div>
+        </section>
+
         <section class="tools-section" data-tools-section="update" aria-labelledby="gitCommandsTitle">
           <h3 id="gitCommandsTitle" class="tools-section__title">Update</h3>
           <div class="tools-card tools-list">
